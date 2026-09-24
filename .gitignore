@@ -1,0 +1,9 @@
+# Downloaded and generated market data must not be committed.
+data/cotahist/
+
+# Local infrastructure parameters may contain personal contact information.
+infra/cloudformation/parameters.local.json
+infra/cloudformation/aws.env.local
+
+# Generated local Metabase credentials.
+.env

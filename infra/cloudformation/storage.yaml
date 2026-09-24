@@ -1,0 +1,143 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Secure raw-data storage and account-level cost guardrails for the B3 market
+  analytics portfolio project.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: b3-market-analytics
+    Description: Lowercase project identifier used for names and tags.
+    AllowedPattern: "^[a-z][a-z0-9-]{2,31}$"
+
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    Description: Email address that receives AWS Budget notifications.
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+
+  MonthlyBudgetAmount:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: Account-wide monthly AWS cost budget in USD.
+
+Resources:
+  RawDataBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: RawDataHousekeeping
+            Status: Enabled
+            Prefix: raw/
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 90
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: ManagedBy
+          Value: CloudFormation
+        - Key: DataClassification
+          Value: PublicSourceRawData
+
+  RawDataBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        Ref: RawDataBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - Fn::GetAtt:
+                  - RawDataBucket
+                  - Arn
+              - Fn::Sub: "${RawDataBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  MonthlyCostBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName:
+          Fn::Sub: "${ProjectName}-monthly-cost"
+        BudgetLimit:
+          Amount:
+            Ref: MonthlyBudgetAmount
+          Unit: USD
+        BudgetType: COST
+        TimeUnit: MONTHLY
+      NotificationsWithSubscribers:
+        - Notification:
+            ComparisonOperator: GREATER_THAN
+            NotificationType: FORECASTED
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - Address:
+                Ref: AlertEmail
+              SubscriptionType: EMAIL
+        - Notification:
+            ComparisonOperator: GREATER_THAN
+            NotificationType: ACTUAL
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - Address:
+                Ref: AlertEmail
+              SubscriptionType: EMAIL
+      ResourceTags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+
+Outputs:
+  RawDataBucketName:
+    Description: CloudFormation-generated name of the raw-data bucket.
+    Value:
+      Ref: RawDataBucket
+    Export:
+      Name:
+        Fn::Sub: "${AWS::StackName}-RawDataBucketName"
+
+  RawDataBucketArn:
+    Description: ARN of the raw-data bucket.
+    Value:
+      Fn::GetAtt:
+        - RawDataBucket
+        - Arn
+
+  DailyRawKeyExample:
+    Description: Expected object-key convention for a daily COTAHIST ZIP.
+    Value: raw/b3/cotahist/granularity=daily/trade_date=2026-09-01/COTAHIST_D01092026.ZIP
+
+  BudgetName:
+    Description: Name of the account-level monthly cost budget.
+    Value:
+      Ref: MonthlyCostBudget

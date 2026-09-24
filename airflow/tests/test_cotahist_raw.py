@@ -1,0 +1,93 @@
+"""Checks for the raw ingestion boundary using small source-shaped archives."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from include.cotahist_raw import NUMERIC_FIELDS, SourceError, archive_name, download_archive, validate_archive
+
+
+def record(kind: str, year: int, day: str = "20260901", ticker: str = "ITUB4", count: int = 0) -> str:
+    chars = list(" " * 245)
+
+    def put(start: int, value: str) -> None:
+        chars[start : start + len(value)] = value
+
+    put(0, kind)
+    if kind == "01":
+        put(2, day)
+        put(12, ticker)
+        put(24, "010")
+        for start, end in NUMERIC_FIELDS:
+            put(start, "0" * (end - start))
+        put(210, "0000001")
+    else:
+        put(2, f"COTAHIST.{year}")
+        put(15, "BOVESPA")
+        put(23, "20260902")
+        if kind == "99":
+            put(31, f"{count:011d}")
+    return "".join(chars)
+
+
+def make_zip(path: Path, lines: list[str]) -> None:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(path.stem + ".TXT", "\r\n".join(lines) + "\r\n")
+
+
+def check(path: Path) -> dict:
+    return validate_archive(path, source_url="https://example.test/source", fetched_at_utc="2026-09-02T01:00:00-03:00")
+
+
+def test_download_stages_bytes_without_returning_them(tmp_path: Path, monkeypatch) -> None:
+    class Response(io.BytesIO):
+        status = 200
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: Response(b"ZIP bytes"))
+    result = download_archive("COTAHIST_D01092026.ZIP", tmp_path)
+    assert Path(result["archive_path"]).read_bytes() == b"ZIP bytes"
+    assert "ZIP bytes" not in str(result)
+
+
+def test_daily_manifest_counts_every_line(tmp_path: Path) -> None:
+    path = tmp_path / archive_name(trade_date="2026-09-01")
+    lines = [record("00", 2026), record("01", 2026), record("99", 2026, count=1)]
+    make_zip(path, lines)
+    manifest = check(path)
+    assert manifest["line_count"] == 3
+    assert manifest["detail_count"] == 1
+    assert manifest["zip_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert manifest["fetched_at_utc"] == "2026-09-02T04:00:00+00:00"
+    assert manifest["validation_status"] == "passed"
+    assert manifest["quality_findings"]["selected_cash_count"] == 1
+    assert "BOVA11" in manifest["quality_findings"]["missing_selected_tickers"]
+
+
+def test_annual_accepts_repeated_and_unselected_tickers(tmp_path: Path) -> None:
+    path = tmp_path / archive_name(year=2026)
+    lines = [record("00", 2026), record("01", 2026, ticker="OTHER3"),
+             record("01", 2026, ticker="OTHER3"), record("99", 2026, count=2)]
+    make_zip(path, lines)
+    assert check(path)["line_count"] == 4
+
+
+@pytest.mark.parametrize("change", ["count", "numeric", "date", "trailing"])
+def test_bad_source_structure_is_rejected(tmp_path: Path, change: str) -> None:
+    path = tmp_path / archive_name(trade_date="2026-09-01")
+    lines = [record("00", 2026), record("01", 2026), record("99", 2026, count=1)]
+    if change == "count":
+        lines[-1] = record("99", 2026, count=2)
+    elif change == "numeric":
+        lines[1] = lines[1][:56] + "X" + lines[1][57:]
+    elif change == "date":
+        lines[1] = lines[1][:2] + "20260902" + lines[1][10:]
+    else:
+        lines.append(record("01", 2026))
+    make_zip(path, lines)
+    with pytest.raises(SourceError):
+        check(path)

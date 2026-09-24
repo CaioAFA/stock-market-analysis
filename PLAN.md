@@ -1,0 +1,132 @@
+# B3 Stock-Market Analytics Portfolio Project
+
+## Summary
+
+Build an educational research platform for 20 curated B3 tickers across five peer groups. It will collect one year of daily historical prices and continue with daily end-of-day collection, model them in dbt's medallion layers, compare sector peers, and later measure price movement around sourced news. It will not issue investment recommendations.
+
+## Progress Tracking Rules
+
+- Treat every phase item as incomplete until its stated behavior has been validated.
+- After validation succeeds, change its checklist marker from `- [ ]` to `- [x]` and add a brief note naming the check or evidence used.
+- Do not mark work complete based only on implementation; record failed or blocked validation as incomplete with the reason.
+- Review this checklist at the end of each working session so the plan remains the source of truth for project progress.
+
+## Initial Universe
+
+The initial scope is 20 B3 tickers across five peer groups. Ticker/provider compatibility remains a prerequisite to completing Phase 0.
+
+Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the common comparison series. The peer-group table below is the project's manual sector mapping.
+
+| Group | Tickers |
+| --- | --- |
+| Financials | `ITUB4`, `BBDC4`, `BBAS3`, `BPAC11` |
+| Oil & Gas | `PETR4`, `PRIO3`, `BRAV3`, `VBBR3` |
+| Utilities | `AXIA3`, `EQTL3`, `SBSP3`, `CPLE3` |
+| Materials & Industrials | `VALE3`, `EMBJ3`, `WEGE3`, `CSNA3` |
+| Consumer & Services | `ABEV3`, `RENT3`, `LREN3`, `MGLU3` |
+
+### Daily Data Decision
+
+- Target grain: one daily end-of-day OHLCV bar per ticker, with an initial rolling one-year backfill and one collection after each B3 trading day.
+- Primary source: B3 COTAHIST compressed fixed-width historical quotation files. Validate before S3 upload, then preserve each original ZIP and its source metadata. Load every source line into Snowflake bronze; apply the selected spot-market universe only in later models.
+- B3 states that COTAHIST prices are not adjusted for corporate actions. Returns, volatility, drawdown, and performance comparisons must not be published until affected dates are flagged or an adjusted-price model using dividends, splits, and other corporate actions has been validated.
+- Treat full raw-data redistribution as a separate licensing/release decision. Publish ingestion code and small fixtures by default, not the complete downloaded dataset.
+
+## Phase 0 — Scope, data contract, and cost guardrails
+
+- [x] Select the 20-ticker universe, five peer groups, `BOVA11` benchmark, and manual mapping; document the project as research, not financial advice. Evidence: `scripts/validate_cotahist.py` validated the 2026-09-01 COTAHIST file and found exactly one cash-market record for every selected ticker and the benchmark; the mapping is recorded above and the research-only disclaimer is in the Summary.
+- [x] Select and validate B3 COTAHIST as the primary source for a rolling year of daily OHLCV data for the selected tickers. Evidence: B3's historical-quotation documentation confirms the format, and `scripts/validate_cotahist.py` passed ZIP integrity, fixed-width structure, header/trailer, date, numeric-field, OHLC, record-count, and ticker-coverage checks against `COTAHIST_D01092026.ZIP` (17,785 detail records; 21 selected cash-market records). Its unadjusted-price limitation is recorded above. Retain raw files and source metadata so the adapter can be reproduced or swapped.
+- [x] Provision S3 with encrypted, date-partitioned raw files and lifecycle rules; add AWS budget alerts. Do not commit credentials. Evidence: CloudFormation stack `b3-market-storage` reached `CREATE_COMPLETE` in `sa-east-1`; live S3 checks confirmed AES256 default/object encryption, public-access blocks, versioning, and 7-day incomplete-upload/90-day noncurrent-version lifecycle settings. The original 2026-09-01 B3 ZIP passed `scripts/validate_cotahist.py` and was uploaded under the daily `trade_date=2026-09-01` key; S3 `head-object` returned matching size, SHA-256 metadata, and single-part ETag. AWS Budgets reported the $5 monthly cost budget with 80% forecasted and 100% actual alerts.
+- [x] Create a 30-day Snowflake trial environment with a smallest-size warehouse, auto-suspend of five minutes or less, resource monitor, and explicit teardown checklist. Evidence: `snow connection test -c b3-market-trial` passed, and `bash scripts/bootstrap_snowflake.sh b3-market-trial` completed on 2026-09-22. Live `SHOW WAREHOUSES` reported `B3_MARKET_WH` as suspended, Standard X-Small, with 60-second auto-suspend and `B3_MARKET_MONITOR` assigned. Live `SHOW RESOURCE MONITORS` reported a 5-credit monthly quota with notify at 50%, suspend at 80%, and immediate suspend at 90%. `infra/snowflake/README.md` documents connection setup, validation, and teardown. Snowflake trial credits expire after 30 days, so no permanent live dashboard is assumed.
+
+## Phase 1 — Minimum end-to-end platform
+
+- [x] Use Astro CLI for local Airflow development, with Metabase and its Postgres metadata database in Docker Compose; keep `.env.example`, health checks, and one local startup script. Evidence: Astro CLI 1.43.1 with Runtime `3.3-7` runs standalone; its 2026-09-23 restart installed `pytest==8.4.2`, `astro dev parse --standalone` passed, and `/api/v2/monitor/health` reported healthy metadata database, scheduler, triggerer, and DAG processor. `scripts/start_local.sh` completed on 2026-09-23 after handling already-running Airflow; `docker compose ps` reported healthy Metabase and Postgres containers, and Metabase `/api/health` returned `{"status":"ok"}`. `docker compose config -q` and `bash -n scripts/start_local.sh` passed. After project DAGs were added, Astro's parser and both generated DAG integrity checks passed.
+- [ ] Implement and validate the raw/bronze contract in `infra/snowflake/DATA_CONTRACT.md`: validated immutable S3 ZIPs and manifests → Snowflake bronze file metadata and every original TXT line. Silver and gold tables are deferred.
+- [ ] Validate raw/bronze keys and checks: ZIP hash plus line number for source records, trade date and ticker for later daily bars, UTC fetch/load timestamps, pre-upload archive integrity, complete bronze line counts, and replay idempotency. Record market-data quality findings without filtering bronze.
+- [ ] Implement Airflow DAGs: an idempotent one-year historical backfill, daily end-of-day collection after B3 data publication, pre-upload validation, reconciliation, S3 upload, Snowflake bronze load, and failure alerting. dbt run/test steps are deferred with silver and gold.
+- [ ] Deploy the Airflow project to managed Astronomer Astro for a time-limited demonstration after DAGs and tests are ready. No Astro account or Deployment has been created, and the 14-day trial has not been started. Configure cloud credentials in Astro rather than committing them.
+
+### Session checkpoint — 2026-09-22 to 2026-09-23
+
+- The Astro project lives in `airflow/`; the generated example DAG and example test were removed. The root `compose.yaml` now serves only Metabase and Postgres. The generated root `.env` from the earlier Compose setup contains unused Airflow keys; keep it private, and do not assume it matches a future production deployment.
+- A fresh shell resolved persistent `uv` at `/home/caio-personal/.local/bin/uv`, and `uv --version` reported `0.12.18` on 2026-09-23. The earlier `astro dev parse --standalone` failure was caused by missing `pytest`; adding `pytest==8.4.2` to `airflow/requirements.txt` and restarting Astro resolved it.
+- Early status check on 2026-09-23: Astro CLI 1.43.1 was available, Airflow standalone was stopped, and Docker Engine was unavailable. Docker Engine later became reachable and the local services were validated as recorded above.
+- Astro standalone restarted on 2026-09-23 with `pytest==8.4.2` installed. `astro dev parse --standalone` passed. The generated DAG integrity test was skipped because there are no project DAGs yet, so this verifies the parser and dependency installation rather than any project DAG. `/api/v2/monitor/health` reported healthy metadata database, scheduler, triggerer, and DAG processor. The local startup script then completed twice with Astro already running; its second run also confirmed that the healthy Compose services are reusable.
+- The root `README.md` was updated on 2026-09-23 to describe Airflow as a local Astro standalone process and Metabase/Postgres as the only Compose containers. The managed Astro trial remains unopened until the pipeline is ready to deploy.
+
+### Session checkpoint — raw/bronze contract and DAG structure (2026-09-23)
+
+- Agreed to limit the current implementation to S3 raw and Snowflake bronze. `infra/snowflake/DATA_CONTRACT.md` records the ZIP key and hash rules, source manifest, bronze file/line grains, date and UTC timestamp meanings, and validation boundary. The later logical daily bar key is (`ticker`, `trade_date`, `bar_interval='1d'`); bronze source-record identity is (`zip_sha256`, `line_number`). No intraday bar timestamp is invented.
+- Agreed to validate the complete ZIP before S3 upload and load **every** TXT line into bronze, including header, all detail records, and trailer. Bronze preserves source text and provenance with no ticker or market filter, price conversion, or logical-bar deduplication. Market-data anomalies and selected-ticker gaps are reconciliation findings, not bronze row filters. The current CLI validator still filters selected cash-market rows and rejects normal annual archives, so it does not yet implement this contract.
+- Created `b3_cotahist_daily` and `b3_cotahist_backfill` in `airflow/dags/b3_cotahist.py`. Both have request preparation, download, pre-upload validation, S3 raw upload, Snowflake bronze load, and reconciliation tasks. Daily runs require a `trade_date`; backfill runs require `start_date` and `end_date`. Both are manual (`schedule=None`) with one active run at a time. External-operation tasks deliberately fail until implemented; no end-to-end run has succeeded and failure alerting is not wired.
+- Validation evidence: `astro dev parse --standalone` passed with two generated DAG integrity checks; a DagBag inspection found both DAGs with the expected task order and no import errors. This validates DAG structure only. The raw/bronze contract and Phase 1 pipeline checklist items remain incomplete until data operations and replay checks pass.
+
+### Next work, in order
+
+1. Validate the reusable COTAHIST download against the live B3 endpoint. The daily DAG now calls a streaming full-archive validator and keeps ZIP bytes out of XCom; the original 2026-09-01 ZIP was validated locally with 17,785 detail records, 17,787 total lines, and 21 selected cash records. Backfill archive selection and managed-worker staging still need implementation.
+2. Validate S3 raw upload and manifest persistence against the project bucket. The writer now uses conditional ZIP and manifest creation, same-hash no-op, and changed-content conflict handling; two local in-memory S3 checks passed on 2026-09-23. Live S3 behavior has not been checked.
+3. Create the Snowflake bronze objects and load every source line; wire reconciliation to the raw/bronze contract in `infra/snowflake/DATA_CONTRACT.md`. Silver and gold remain deferred.
+4. Add publication-aware daily scheduling and failure alerting, then validate daily and backfill runs, safe reruns, and data-quality failures with meaningful fixtures.
+5. Deploy to managed Astro for the time-limited demonstration only after the pipeline and tests pass locally.
+
+### Session checkpoint — download, validation, and raw upload code (2026-09-23)
+
+- Added `airflow/include/cotahist_raw.py` with bounded HTTPS download to local staging and streaming pre-upload validation of daily and annual files. It checks member naming, ZIP CRC through full reads, 245-byte records, header/trailer, dates, numeric encodings, and detail count. It accepts duplicate or missing selected tickers so bronze can preserve all source lines. It returns hashes and counts as small metadata.
+- Added `airflow/include/cotahist_s3.py` with the contract's S3 keys, conditional immutable object creation, a JSON manifest, same-hash replay, and changed-content conflict detection. `B3_RAW_BUCKET` is required at runtime. The daily DAG calls these functions; backfill selection and bronze/reconciliation still fail explicitly.
+- `PYTHONPATH=airflow airflow/.venv/bin/python -m pytest -q airflow/tests/test_cotahist_raw.py airflow/tests/test_cotahist_s3.py` passed (9 tests), and `astro dev parse --standalone` passed (2 DAG integrity checks). The new validator also passed on the original `data/cotahist/COTAHIST_D01092026.ZIP`: ZIP SHA-256 `d2e47867c6d7df733972594098da5394504de3b855b5ea4bef8ab87f1eb989e7`, 17,785 detail records, 17,787 total lines, 21 selected cash records, and no reported OHLC or quotation-factor anomalies. Live download and S3 behavior remain unvalidated. The phase checkboxes stay open.
+
+## Phase 2 — dbt analytics and first dashboards
+
+- [ ] Build `dim_asset`, `dim_sector`, trading-calendar models, canonical `fct_price_bar`, and gold marts for returns, rolling volatility, drawdown, volume variation, benchmark-relative performance, and same-sector comparisons.
+- [ ] Publish dbt documentation with source lineage, model descriptions, freshness expectations, tests, and an architecture diagram.
+- [ ] Build Metabase dashboards: market overview, ticker detail, sector comparison, price/volume trends, return ranking, volatility/drawdown, and pipeline-data freshness. Persist Metabase's own metadata in Postgres, not its disposable embedded database.
+
+## Phase 3 — Engineering credibility and Slim CI
+
+- [ ] Add GitHub Actions for formatting/linting, unit tests, `dbt parse`, and a Slim CI job using stored production dbt artifacts, `state:modified+`, and `--defer`; deploy workflow regenerates and publishes the manifest only after successful main-branch runs.
+- [ ] Add tests for source parsing, pagination/rate-limit retries, S3 partitioning, replay/idempotency, dbt uniqueness/not-null/accepted-range/relationships tests, and a controlled end-to-end fixture run.
+- [ ] Add observable run metadata: Airflow run IDs, row counts, source response status, dbt invocation artifacts, freshness checks, warehouse-cost monitoring, and a runbook for late data or failed reruns.
+
+## Phase 4 — News and pattern research
+
+- [ ] Add news only after choosing sources whose API terms permit the intended storage/display. Store article URL, publisher, publication time, ticker/sector association, extraction time, and provenance; do not scrape or redistribute unlicensed content.
+- [ ] Start with transparent event studies: returns in defined windows before/after news, comparison with sector/benchmark, article volume, and manually validated sentiment labels. Add automated sentiment or clustering only after a labeled evaluation set and clear accuracy/error reporting.
+- [ ] Present findings as hypotheses and historical associations, including limitations such as survivorship bias, corporate actions, delayed data, missing news, and correlation not implying causation. Spark stays out of the MVP; add a Spark container only if data volume or feature workloads exceed SQL/dbt practicality.
+
+## Phase 5 — Portfolio release
+
+- [ ] Produce a public GitHub repository with a polished README, architecture diagram, setup guide, cost controls, data-source/licensing notes, dashboard screenshots, dbt docs export, sample anonymized/fixture data, and a short recorded walkthrough. A root `README.md` now summarizes current evidence, planned architecture, run commands, data limits, and cost controls; the remaining release artifacts and public repository validation are pending.
+- [ ] Write a LinkedIn case-study post covering the business question, architecture choices, medallion lineage, data-quality controls, Slim CI, insights discovered, and next iteration.
+- [ ] Defer the personal-website integration decision until you choose between a static case study/video and funding a hosted live dashboard.
+
+## Test Plan
+
+- Backfill and daily rerun produce no duplicate price bars and preserve raw source files.
+- dbt tests catch invalid OHLCV, missing keys, broken sector mappings, and stale sources.
+- CI runs only modified dbt models plus affected descendants while deferring unchanged upstream relations.
+- Dashboard totals match gold-mart queries for selected ticker/date/sector fixtures.
+- News-event calculations are reproducible from stored provenance and do not imply trade advice.
+
+## Assumptions
+
+- Initial market: Brazilian equities; initial scope: 12–20 tickers.
+- Airflow: Astro CLI standalone mode for local development; a time-limited managed Astro Deployment for the portfolio demonstration.
+- Dashboard: self-hosted Metabase in Docker.
+- Snowflake: trial only, no post-trial paid runtime.
+- Website delivery: intentionally deferred.
+- Agents to use during implementation: one implementation agent; one reviewer for Airflow scheduling, data grain/idempotency, Snowflake cost controls, and Slim CI.
+
+## References
+
+- [Astro CLI standalone mode](https://www.astronomer.io/docs/astro/cli/release-notes/)
+- [Astro trial terms](https://www.astronomer.io/docs/astro/trial/)
+- [Astro deployment guidance](https://www.astronomer.io/docs/astro/deploy-code/)
+- [Snowflake trial documentation](https://docs.snowflake.com/en/user-guide/admin-trial-account)
+- [AWS S3 FAQ](https://aws.amazon.com/s3/faqs/)
+- [Metabase Docker guidance](https://www.metabase.com/docs/latest/installation-and-operation/running-metabase-on-docker)
+- [dbt defer reference](https://docs.getdbt.tech/reference/node-selection/defer/)
+- [B3 public data hub](https://www.b3.com.br/en_us/data/hub-de-dados-publicos/)
+- [B3 market-data policy](https://www.b3.com.br/data/files/66/61/27/F2/DCCFF91094DCD8F9AC094EA8/Market%20Data%20B3%20Consumption%20Policy%20V1.1.pdf)
+- [brapi pricing and coverage](https://brapi.dev/pricing)
+- [brapi API limits](https://web-next.brapi.dev/faq/quais-as-limitacoes)
