@@ -8,9 +8,9 @@ or upgrade the account for this portfolio project.
 ## Setup
 
 1. Open the [official trial signup](https://signup.snowflake.com/) and create
-   the account with your own email. Choose **AWS**, **South America (São Paulo,
-   `sa-east-1`)**, and **Standard** edition if those options are offered. The
-   S3 raw bucket is already in `sa-east-1`; matching cloud and region avoids
+   the account with your own email. Choose **AWS**, **US East (N. Virginia,
+   `us-east-1`)**, and **Standard** edition if those options are offered. The
+   S3 raw bucket is in `us-east-1`; matching cloud and region avoids
    cross-region transfer for the planned load. Confirm the activation email,
    sign in to Snowsight, and record the actual Snowflake region and trial dates.
 2. [Install Snowflake CLI](https://docs.snowflake.com/en/developer-guide/snowflake-cli/installation/installation)
@@ -32,11 +32,13 @@ or upgrade the account for this portfolio project.
    bash scripts/bootstrap_snowflake.sh b3-market-trial
    ```
 
-   The runner executes [`bootstrap.sql`](bootstrap.sql) as `ACCOUNTADMIN`.
+   The runner executes [`bootstrap.sql`](bootstrap.sql) and
+   [`bronze.sql`](bronze.sql) as `ACCOUNTADMIN`.
    This creates `B3_MARKET_WH` as an X-Small standard warehouse, initially
    suspended, with a 60-second auto-suspend and a 5-credit monthly resource
-   monitor. The monitor notifies at 50%, suspends at 80%, and immediately
-   suspends at 90% of quota.
+   monitor. It also creates the bronze tables and `B3_MARKET_INGEST_ROLE`.
+   The monitor notifies at 50%, suspends at 80%, and immediately suspends at
+   90% of quota.
 4. Inspect the `SHOW WAREHOUSES` and `SHOW RESOURCE MONITORS` results from the
    script. On a new account, confirm the warehouse is suspended, its size is
    `X-Small`, its auto-suspend is 60 seconds, and `B3_MARKET_MONITOR` is
@@ -45,6 +47,58 @@ or upgrade the account for this portfolio project.
 5. Check the trial balance in Snowsight before and after running workloads.
    Resource monitors cover user-managed warehouses, not serverless features or
    storage. Keep these outside the MVP unless their cost is separately tracked.
+
+## Rebuild existing COTAHIST bronze tables
+
+The hash-free COTAHIST schema is a destructive replacement of the original
+hash-keyed tables. After confirming the raw archives are retained in S3, run
+this one-time migration as `ACCOUNTADMIN` and reload the archives through the
+Airflow backfill DAG:
+
+```bash
+snow sql --connection b3-market-trial \
+  --filename infra/snowflake/migrate_cotahist_bronze_without_hashes.sql \
+  --local-only --enable-templating NONE
+```
+
+The migration drops both COTAHIST bronze tables and their existing rows before
+recreating them with S3 bucket, key, and version identity. Normal bootstrap
+reruns remain non-destructive.
+
+## Local Airflow ingestion account
+
+The scheduled loader needs a noninteractive Snowflake service user. Generate an
+encrypted RSA private key locally and keep it out of Git:
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+  -aes-256-cbc -out airflow/auth/snowflake_ingest_key.p8
+chmod 600 airflow/auth/snowflake_ingest_key.p8
+openssl pkey -in airflow/auth/snowflake_ingest_key.p8 -pubout -outform DER \
+  | openssl base64 -A
+```
+
+The last command prints the **public** key. In Snowflake, as `ACCOUNTADMIN`,
+create the service user and substitute that public value:
+
+```sql
+CREATE USER IF NOT EXISTS B3_MARKET_INGEST_SVC TYPE = SERVICE
+  DEFAULT_ROLE = B3_MARKET_INGEST_ROLE
+  DEFAULT_WAREHOUSE = B3_MARKET_WH;
+ALTER USER B3_MARKET_INGEST_SVC SET RSA_PUBLIC_KEY = '<public-key-base64>';
+GRANT ROLE B3_MARKET_INGEST_ROLE TO USER B3_MARKET_INGEST_SVC;
+```
+
+Set the ignored `airflow/.env` connection variable with the service username,
+key passphrase, Snowflake account identifier, and absolute private-key path:
+
+```text
+AIRFLOW_CONN_B3_MARKET_SNOWFLAKE='{"conn_type":"generic","login":"B3_MARKET_INGEST_SVC","password":"<key-passphrase>","extra":{"account":"<org-account>","private_key_file":"/apps/market/airflow/auth/snowflake_ingest_key.p8"}}'
+```
+
+Restrict `airflow/.env` to mode `0600`. It is gitignored. The key and
+passphrase must remain available whenever the local Airflow scheduler runs.
+The Airflow project never uses the human `ACCOUNTADMIN` connection for loads.
 
 For a replacement account, if Snowflake permits another trial, create a new
 named Snowflake CLI connection and run the same command with that connection
@@ -68,6 +122,8 @@ DROP RESOURCE MONITOR IF EXISTS B3_MARKET_MONITOR;
 
 Review other project objects created in later phases and remove them when no
 longer needed. Confirm the warehouse no longer appears in `SHOW WAREHOUSES`.
+Also drop `B3_MARKET` and `B3_MARKET_INGEST_ROLE` when the project no longer
+needs the bronze trial data, after exporting any intended evidence.
 The portfolio must not rely on a live trial account after its expiration.
 
 ## References

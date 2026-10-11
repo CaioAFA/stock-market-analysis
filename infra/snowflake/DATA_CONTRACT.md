@@ -13,13 +13,12 @@ raw/b3/cotahist/granularity=daily/trade_date=YYYY-MM-DD/COTAHIST_DDDMMYYYY.ZIP
 raw/b3/cotahist/granularity=annual/year=YYYY/COTAHIST_AYYYY.ZIP
 ```
 
-Validate the entire archive before upload. A rerun with the same key and ZIP
-SHA-256 is a no-op; a different ZIP at the same key is a conflict to investigate,
-not an overwrite. S3 versioning provides recovery but does not make a key
-immutable. Keep the source URL, retrieval time, ZIP SHA-256, inner TXT SHA-256,
-size, source and member names, validation outcome, and S3 version ID as a
-manifest alongside the archive. The manifest must remain available after the
-Snowflake trial expires. S3 ETag is not the content hash for this contract.
+Validate the entire archive before upload. A rerun with the same key reuses the
+existing object; a size mismatch at that key is a conflict to investigate, not
+an overwrite. S3 versioning provides recovery but does not make a key immutable.
+Keep the source URL, retrieval time, sizes, source and member names, validation
+outcome, and S3 version ID as a manifest alongside the archive. The manifest
+must remain available after the Snowflake trial expires.
 
 ## Bronze grain and keys
 
@@ -35,18 +34,20 @@ Two Snowflake bronze tables are proposed:
 
 | Table | Grain | Key and contents |
 | --- | --- | --- |
-| `bronze_cotahist_file` | One validated ZIP content/version | `zip_sha256` plus S3 bucket, key and version ID; source URL, `fetched_at_utc`, `loaded_at_utc`, filenames, byte size, TXT SHA-256, header generation date, declared and observed counts, validation status. |
-| `bronze_cotahist_line` | One TXT line from one ZIP | (`zip_sha256`, `line_number`); exact `raw_line`, record type from the first two characters, and `loaded_at_utc`. |
+| `bronze_cotahist_file` | One validated S3 object version | S3 bucket, key, and version ID; source URL, `fetched_at_utc`, `loaded_at_utc`, filenames, byte sizes, header generation date, observed line count, validation status. |
+| `bronze_cotahist_line` | One TXT line from one S3 object version | (S3 bucket, key, version ID, `line_number`); exact `raw_line`, record type from the first two characters, and `loaded_at_utc`. |
 
-The source-record identity is (`zip_sha256`, `line_number`). Replaying an
-identical archive must not add another file or line. Different source archives
-may contain the same market quotation; both remain in bronze.
+The source-record identity is (S3 bucket, key, version ID, `line_number`).
+Replaying the same S3 object version must not add another file or line.
+Different source archives may contain the same market quotation; both remain
+in bronze.
 
 The *logical* daily bar key for a later parsed model is (`ticker`, `trade_date`,
 `bar_interval`), with `bar_interval = '1d'`. `market_type` is retained so a
 future model can select `010`. This logical key is **not** a bronze uniqueness
 constraint. An annual archive and a daily archive can overlap. Source file,
-record number, and hash provide the provenance needed to resolve that overlap
+record number, and S3 object reference provide the provenance needed to resolve
+that overlap later.
 later.
 
 ## Dates and timestamps
@@ -78,11 +79,10 @@ ticker, and a daily file need not contain every selected ticker.
 
 ## Checks needed before marking the contract implemented
 
-- An original ZIP can be re-read byte-for-byte from S3 with the same SHA-256.
-- Re-uploading identical content is a no-op; changed content at an existing
-  key produces a visible conflict.
+- Re-uploading an existing raw key is a no-op; a size mismatch at that key
+  produces a visible conflict.
 - Bronze line count equals the source TXT line count, including header and
-  trailer, and sampled decoded line text matches character-for-character.
+  trailer, and every decoded line matches character-for-character in order.
 - Replaying the same ZIP produces no new bronze rows, while overlapping
   annual and daily archives both remain traceable.
 - A malformed archive is rejected before upload, with its reason recorded.

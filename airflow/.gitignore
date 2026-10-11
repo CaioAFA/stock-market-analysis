@@ -13,3 +13,7 @@ airflow.db
 .astro/*.local.yml
 .astro/*.local.yaml
 .astro/*.lock
+auth/*.p8
+auth/*.pem
+auth/*.pub
+auth/snowflake_ingest_passphrase

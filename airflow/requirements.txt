@@ -1,3 +1,6 @@
 # Astro Runtime includes the following pre-installed providers packages: https://www.astronomer.io/docs/astro/runtime-image-architecture#provider-packages
 pytest==8.4.2
+apache-airflow-providers-amazon
 boto3>=1.35,<2
+botocore[crt]>=1.35,<2
+snowflake-connector-python>=3.17,<5

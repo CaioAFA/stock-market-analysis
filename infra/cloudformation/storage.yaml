@@ -1,7 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   Secure raw-data storage and account-level cost guardrails for the B3 market
-  analytics portfolio project.
+  analytics portfolio project. Pipeline alerts are managed in a separate
+  us-east-1 stack.
 
 Parameters:
   ProjectName:

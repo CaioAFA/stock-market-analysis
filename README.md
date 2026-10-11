@@ -13,9 +13,9 @@ what remains to be built.
 | Area | Status |
 | --- | --- |
 | Universe and source | The 20 stocks, five peer groups, and benchmark are selected. The 2026-09-01 B3 COTAHIST ZIP passed structural, price, record-count, and ticker-coverage checks: 17,785 source detail records and 21 selected cash-market records. |
-| AWS raw storage | CloudFormation stack `b3-market-storage` is deployed in `sa-east-1`. Live checks confirmed a private, AES256-encrypted, versioned S3 bucket, lifecycle rules, and a $5 monthly AWS budget with forecasted and actual alerts. The validated original ZIP is stored under its daily trade-date key. |
-| Snowflake trial | The trial connection and bootstrap passed live checks on 2026-09-22. `B3_MARKET_WH` is suspended, Standard X-Small, with 60-second auto-suspend and an assigned 5-credit monthly resource monitor. |
-| Pipeline and analytics | Astro CLI runs Airflow standalone as a local process. Docker Compose runs Metabase with its own Postgres metadata database. The local startup script and both container health checks passed on 2026-09-23. Daily and backfill DAG structures parse, but their external operations still fail explicitly until implemented. dbt models, dashboards, and CI remain to be built. |
+| AWS raw storage | CloudFormation stacks use `us-east-1`: `b3-market-storage` provides a private encrypted/versioned bucket and a $5 monthly budget, while `b3-market-alerts` provides pipeline failure notifications. The original ZIP is stored under its daily key. |
+| Snowflake trial | The guarded X-Small warehouse and bronze tables exist. A dedicated ingestion service user authenticated with its restricted role on 2026-09-23. No bronze data load has been validated. |
+| Pipeline and analytics | Astro CLI runs Airflow locally; Docker Compose runs Metabase and its Postgres metadata database. The raw, bronze, backfill, scheduling, and alert code is implemented with fixture checks. The bronze tables exist in the Snowflake trial. A complete local DAG run and S3/Snowflake replay have not yet been validated. dbt models, dashboards, and CI remain to be built. |
 
 ## Planned data flow
 
@@ -27,11 +27,12 @@ flowchart LR
     S --> G[dbt gold]
     G --> M[Metabase dashboards]
     A[Airflow orchestration] -. schedules and checks .-> B3
-    A -. runs .-> L
+    A -. loads .-> B
     A -. runs .-> G
 ```
 
-Only the B3 validation and S3 raw-storage parts of this flow are live so far.
+The original B3 ZIP and S3 bucket have been checked. The full DAG path still
+needs an end-to-end run and replay check.
 The [raw and bronze data contract](infra/snowflake/DATA_CONTRACT.md) records the
 next implementation step. Bronze will keep every source line; the target price
 grain for later models is one end-of-day OHLCV bar per ticker and trading day.
@@ -71,13 +72,12 @@ snow connection test -c b3-market-trial
 ./scripts/bootstrap_snowflake.sh b3-market-trial
 ```
 
-The script executes [bootstrap.sql](infra/snowflake/bootstrap.sql) as
-`ACCOUNTADMIN`. It creates an initially suspended X-Small warehouse with
-60-second auto-suspend and a 5-credit monthly resource monitor, then displays
-the warehouse and monitor settings for review. The live bootstrap and settings
-checks passed on 2026-09-22. A new Snowflake account needs its own CLI
-connection, and rerunning the bootstrap does not extend an expired trial or
-restore data from it.
+The script executes [bootstrap.sql](infra/snowflake/bootstrap.sql) and
+[bronze.sql](infra/snowflake/bronze.sql) as `ACCOUNTADMIN`. It creates the
+guarded X-Small warehouse, bronze tables, and ingestion role. The warehouse
+settings passed live checks on 2026-09-22, and bronze object creation passed
+on 2026-09-23. A new account needs its own CLI connection; rerunning the
+bootstrap does not extend an expired trial or restore its data.
 
 ### Local Airflow and Metabase
 
@@ -92,8 +92,8 @@ local process, so it does not appear in Docker Desktop. Astro reports its UI
 address when it starts; the current default is `http://airflow.localhost:6563`.
 Run `astro dev ps --standalone` from `airflow/` to check its status and
 `astro dev stop --standalone` to stop it. Standalone mode uses a local SQLite
-metadata database. See [the Airflow guide](airflow/README.md) for the project
-commands and deployment boundary.
+metadata database. See [the Airflow guide](airflow/README.md) for the local
+settings and DAG commands. There is no managed Astro deployment.
 
 When Docker Engine is available, the same script also starts Metabase and its
 Postgres metadata database with Compose. On first run it creates a private

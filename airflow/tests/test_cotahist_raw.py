@@ -5,11 +5,17 @@ from __future__ import annotations
 import hashlib
 import io
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import pytest
 
-from include.cotahist_raw import NUMERIC_FIELDS, SourceError, archive_name, download_archive, validate_archive
+from include.common.cotahist import NUMERIC_FIELDS, daily_B3_archive_name
+from include.cotahist.cotahist_raw import (
+    SourceError,
+    download_archive,
+    validate_archive,
+)
 
 
 def record(kind: str, year: int, day: str = "20260901", ticker: str = "ITUB4", count: int = 0) -> str:
@@ -55,7 +61,7 @@ def test_download_stages_bytes_without_returning_them(tmp_path: Path, monkeypatc
 
 
 def test_daily_manifest_counts_every_line(tmp_path: Path) -> None:
-    path = tmp_path / archive_name(trade_date="2026-09-01")
+    path = tmp_path / daily_B3_archive_name(date(2026, 9, 1))
     lines = [record("00", 2026), record("01", 2026), record("99", 2026, count=1)]
     make_zip(path, lines)
     manifest = check(path)
@@ -69,7 +75,7 @@ def test_daily_manifest_counts_every_line(tmp_path: Path) -> None:
 
 
 def test_annual_accepts_repeated_and_unselected_tickers(tmp_path: Path) -> None:
-    path = tmp_path / archive_name(year=2026)
+    path = tmp_path / "COTAHIST_A2026.ZIP"
     lines = [record("00", 2026), record("01", 2026, ticker="OTHER3"),
              record("01", 2026, ticker="OTHER3"), record("99", 2026, count=2)]
     make_zip(path, lines)
@@ -78,7 +84,7 @@ def test_annual_accepts_repeated_and_unselected_tickers(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("change", ["count", "numeric", "date", "trailing"])
 def test_bad_source_structure_is_rejected(tmp_path: Path, change: str) -> None:
-    path = tmp_path / archive_name(trade_date="2026-09-01")
+    path = tmp_path / daily_B3_archive_name(date(2026, 9, 1))
     lines = [record("00", 2026), record("01", 2026), record("99", 2026, count=1)]
     if change == "count":
         lines[-1] = record("99", 2026, count=2)

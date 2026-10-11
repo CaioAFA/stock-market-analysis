@@ -1,0 +1,10 @@
+[
+  {
+    "ParameterKey": "ProjectName",
+    "ParameterValue": "b3-market-analytics"
+  },
+  {
+    "ParameterKey": "AlertEmail",
+    "ParameterValue": "your-email@example.com"
+  }
+]

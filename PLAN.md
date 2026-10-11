@@ -36,7 +36,7 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 
 - [x] Select the 20-ticker universe, five peer groups, `BOVA11` benchmark, and manual mapping; document the project as research, not financial advice. Evidence: `scripts/validate_cotahist.py` validated the 2026-09-01 COTAHIST file and found exactly one cash-market record for every selected ticker and the benchmark; the mapping is recorded above and the research-only disclaimer is in the Summary.
 - [x] Select and validate B3 COTAHIST as the primary source for a rolling year of daily OHLCV data for the selected tickers. Evidence: B3's historical-quotation documentation confirms the format, and `scripts/validate_cotahist.py` passed ZIP integrity, fixed-width structure, header/trailer, date, numeric-field, OHLC, record-count, and ticker-coverage checks against `COTAHIST_D01092026.ZIP` (17,785 detail records; 21 selected cash-market records). Its unadjusted-price limitation is recorded above. Retain raw files and source metadata so the adapter can be reproduced or swapped.
-- [x] Provision S3 with encrypted, date-partitioned raw files and lifecycle rules; add AWS budget alerts. Do not commit credentials. Evidence: CloudFormation stack `b3-market-storage` reached `CREATE_COMPLETE` in `sa-east-1`; live S3 checks confirmed AES256 default/object encryption, public-access blocks, versioning, and 7-day incomplete-upload/90-day noncurrent-version lifecycle settings. The original 2026-09-01 B3 ZIP passed `scripts/validate_cotahist.py` and was uploaded under the daily `trade_date=2026-09-01` key; S3 `head-object` returned matching size, SHA-256 metadata, and single-part ETag. AWS Budgets reported the $5 monthly cost budget with 80% forecasted and 100% actual alerts.
+- [x] Provision S3 with encrypted, date-partitioned raw files and lifecycle rules; add AWS budget alerts. Do not commit credentials. Evidence: CloudFormation stack `b3-market-storage` reached `CREATE_COMPLETE` in `us-east-1`; live S3 checks confirmed AES256 default/object encryption, public-access blocks, versioning, and 7-day incomplete-upload/90-day noncurrent-version lifecycle settings. The original 2026-09-01 B3 ZIP passed `scripts/validate_cotahist.py` and was uploaded under the daily `trade_date=2026-09-01` key; S3 `head-object` returned matching size, SHA-256 metadata, and single-part ETag. AWS Budgets reported the $5 monthly cost budget with 80% forecasted and 100% actual alerts.
 - [x] Create a 30-day Snowflake trial environment with a smallest-size warehouse, auto-suspend of five minutes or less, resource monitor, and explicit teardown checklist. Evidence: `snow connection test -c b3-market-trial` passed, and `bash scripts/bootstrap_snowflake.sh b3-market-trial` completed on 2026-09-22. Live `SHOW WAREHOUSES` reported `B3_MARKET_WH` as suspended, Standard X-Small, with 60-second auto-suspend and `B3_MARKET_MONITOR` assigned. Live `SHOW RESOURCE MONITORS` reported a 5-credit monthly quota with notify at 50%, suspend at 80%, and immediate suspend at 90%. `infra/snowflake/README.md` documents connection setup, validation, and teardown. Snowflake trial credits expire after 30 days, so no permanent live dashboard is assumed.
 
 ## Phase 1 — Minimum end-to-end platform
@@ -45,7 +45,7 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 - [ ] Implement and validate the raw/bronze contract in `infra/snowflake/DATA_CONTRACT.md`: validated immutable S3 ZIPs and manifests → Snowflake bronze file metadata and every original TXT line. Silver and gold tables are deferred.
 - [ ] Validate raw/bronze keys and checks: ZIP hash plus line number for source records, trade date and ticker for later daily bars, UTC fetch/load timestamps, pre-upload archive integrity, complete bronze line counts, and replay idempotency. Record market-data quality findings without filtering bronze.
 - [ ] Implement Airflow DAGs: an idempotent one-year historical backfill, daily end-of-day collection after B3 data publication, pre-upload validation, reconciliation, S3 upload, Snowflake bronze load, and failure alerting. dbt run/test steps are deferred with silver and gold.
-- [ ] Deploy the Airflow project to managed Astronomer Astro for a time-limited demonstration after DAGs and tests are ready. No Astro account or Deployment has been created, and the 14-day trial has not been started. Configure cloud credentials in Astro rather than committing them.
+- [ ] Validate the local Astro CLI Airflow pipeline with a complete daily run, bounded one-year backfill, safe reruns, alerts, and a runbook for when the local scheduler or credentials are unavailable. Managed Astro deployment is out of scope by user decision.
 
 ### Session checkpoint — 2026-09-22 to 2026-09-23
 
@@ -53,28 +53,35 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 - A fresh shell resolved persistent `uv` at `/home/caio-personal/.local/bin/uv`, and `uv --version` reported `0.12.18` on 2026-09-23. The earlier `astro dev parse --standalone` failure was caused by missing `pytest`; adding `pytest==8.4.2` to `airflow/requirements.txt` and restarting Astro resolved it.
 - Early status check on 2026-09-23: Astro CLI 1.43.1 was available, Airflow standalone was stopped, and Docker Engine was unavailable. Docker Engine later became reachable and the local services were validated as recorded above.
 - Astro standalone restarted on 2026-09-23 with `pytest==8.4.2` installed. `astro dev parse --standalone` passed. The generated DAG integrity test was skipped because there are no project DAGs yet, so this verifies the parser and dependency installation rather than any project DAG. `/api/v2/monitor/health` reported healthy metadata database, scheduler, triggerer, and DAG processor. The local startup script then completed twice with Astro already running; its second run also confirmed that the healthy Compose services are reusable.
-- The root `README.md` was updated on 2026-09-23 to describe Airflow as a local Astro standalone process and Metabase/Postgres as the only Compose containers. The managed Astro trial remains unopened until the pipeline is ready to deploy.
+- The root `README.md` was updated on 2026-09-23 to describe Airflow as a local Astro standalone process and Metabase/Postgres as the only Compose containers. The user later decided not to deploy to managed Astro.
 
 ### Session checkpoint — raw/bronze contract and DAG structure (2026-09-23)
 
 - Agreed to limit the current implementation to S3 raw and Snowflake bronze. `infra/snowflake/DATA_CONTRACT.md` records the ZIP key and hash rules, source manifest, bronze file/line grains, date and UTC timestamp meanings, and validation boundary. The later logical daily bar key is (`ticker`, `trade_date`, `bar_interval='1d'`); bronze source-record identity is (`zip_sha256`, `line_number`). No intraday bar timestamp is invented.
 - Agreed to validate the complete ZIP before S3 upload and load **every** TXT line into bronze, including header, all detail records, and trailer. Bronze preserves source text and provenance with no ticker or market filter, price conversion, or logical-bar deduplication. Market-data anomalies and selected-ticker gaps are reconciliation findings, not bronze row filters. The current CLI validator still filters selected cash-market rows and rejects normal annual archives, so it does not yet implement this contract.
-- Created `b3_cotahist_daily` and `b3_cotahist_backfill` in `airflow/dags/b3_cotahist.py`. Both have request preparation, download, pre-upload validation, S3 raw upload, Snowflake bronze load, and reconciliation tasks. Daily runs require a `trade_date`; backfill runs require `start_date` and `end_date`. Both are manual (`schedule=None`) with one active run at a time. External-operation tasks deliberately fail until implemented; no end-to-end run has succeeded and failure alerting is not wired.
+- Created the `b3_cotahist_daily` workflow in `airflow/dags/b3_cotahist.py` with request preparation, download, pre-upload validation, S3 raw upload, Snowflake bronze load, and reconciliation tasks. Historical processing now uses Airflow's native `backfill create` command against this scheduled DAG; it skips B3 holidays. This supersedes the earlier dedicated mapped backfill DAG.
 - Validation evidence: `astro dev parse --standalone` passed with two generated DAG integrity checks; a DagBag inspection found both DAGs with the expected task order and no import errors. This validates DAG structure only. The raw/bronze contract and Phase 1 pipeline checklist items remain incomplete until data operations and replay checks pass.
 
 ### Next work, in order
 
-1. Validate the reusable COTAHIST download against the live B3 endpoint. The daily DAG now calls a streaming full-archive validator and keeps ZIP bytes out of XCom; the original 2026-09-01 ZIP was validated locally with 17,785 detail records, 17,787 total lines, and 21 selected cash records. Backfill archive selection and managed-worker staging still need implementation.
-2. Validate S3 raw upload and manifest persistence against the project bucket. The writer now uses conditional ZIP and manifest creation, same-hash no-op, and changed-content conflict handling; two local in-memory S3 checks passed on 2026-09-23. Live S3 behavior has not been checked.
-3. Create the Snowflake bronze objects and load every source line; wire reconciliation to the raw/bronze contract in `infra/snowflake/DATA_CONTRACT.md`. Silver and gold remain deferred.
-4. Add publication-aware daily scheduling and failure alerting, then validate daily and backfill runs, safe reruns, and data-quality failures with meaningful fixtures.
-5. Deploy to managed Astro for the time-limited demonstration only after the pipeline and tests pass locally.
+1. Configure the local service connection and finish an end-to-end daily run against S3 and Snowflake when live validation is wanted. The user declined an extra live S3 writer check in the current session; do not treat that check as passed.
+2. Validate a bounded backfill, identical replay, full bronze line counts/text, market-data findings, and malformed-source rejection. Keep the raw/bronze checkboxes open until live behavior passes.
+3. Confirm the SNS subscription email sent to the budget-alert address, then verify one failure notification per failed local DAG run. The user will confirm the email later; keep this as an explicit TODO.
+4. Run the local scheduler through a publication window and document recovery after missed runs or expired credentials. Managed Astro is out of scope.
 
 ### Session checkpoint — download, validation, and raw upload code (2026-09-23)
 
 - Added `airflow/include/cotahist_raw.py` with bounded HTTPS download to local staging and streaming pre-upload validation of daily and annual files. It checks member naming, ZIP CRC through full reads, 245-byte records, header/trailer, dates, numeric encodings, and detail count. It accepts duplicate or missing selected tickers so bronze can preserve all source lines. It returns hashes and counts as small metadata.
 - Added `airflow/include/cotahist_s3.py` with the contract's S3 keys, conditional immutable object creation, a JSON manifest, same-hash replay, and changed-content conflict detection. `B3_RAW_BUCKET` is required at runtime. The daily DAG calls these functions; backfill selection and bronze/reconciliation still fail explicitly.
 - `PYTHONPATH=airflow airflow/.venv/bin/python -m pytest -q airflow/tests/test_cotahist_raw.py airflow/tests/test_cotahist_s3.py` passed (9 tests), and `astro dev parse --standalone` passed (2 DAG integrity checks). The new validator also passed on the original `data/cotahist/COTAHIST_D01092026.ZIP`: ZIP SHA-256 `d2e47867c6d7df733972594098da5394504de3b855b5ea4bef8ab87f1eb989e7`, 17,785 detail records, 17,787 total lines, 21 selected cash records, and no reported OHLC or quotation-factor anomalies. Live download and S3 behavior remain unvalidated. The phase checkboxes stay open.
+
+### Session checkpoint — local-only Phase 1 rewrite (2026-09-23)
+
+- Reworked source naming, download, validation, S3 storage, and local settings according to `.agents/skills/project-coding-style/SKILL.md`. DAG tasks now call reusable helpers, and ZIP bytes stay task-local. Daily collection has a 20:00 São Paulo schedule with a rescheduling publication sensor; manual backfill maps over daily ZIPs for checked 2025–2026 B3 sessions. The user explicitly removed managed Astro deployment from scope.
+- Added `infra/snowflake/bronze.sql` and a source-preserving loader that stages numbered JSON lines, merges file/line rows transactionally, and reconciles counts and sampled text. The SQL ran successfully in the Snowflake trial on 2026-09-23, creating two empty bronze tables and the ingestion role. This validates DDL only, not an end-to-end load.
+- Added an SNS alert topic to the CloudFormation template, a DAG failure callback, local environment examples, and setup documentation. The change set contained only the topic addition; CloudFormation reached `UPDATE_COMPLETE` on 2026-09-23. The email subscription is `PendingConfirmation`. TODO (user will do later): confirm the AWS SNS subscription email and verify delivery with a controlled failed DAG run.
+- Generated an encrypted local Snowflake ingestion key in gitignored `airflow/auth/`, configured the ignored local Airflow connection, and created `B3_MARKET_INGEST_SVC` with `B3_MARKET_INGEST_ROLE` in the trial account. A direct read-only Python connector query returned `('B3_MARKET_INGEST_SVC', 'B3_MARKET_INGEST_ROLE')` on 2026-09-23. A successful Airflow load is still required.
+- `PYTHONPATH=airflow airflow/.venv/bin/python -m pytest -q airflow/tests` passed 15 tests, and `astro dev parse --standalone` passed two DAG integrity checks. The original 2026-09-01 ZIP still validated with the same SHA-256 and 17,787 total lines. The user declined a further live S3 writer check, so live raw upload, bronze loading/replay, and scheduled collection remain unvalidated. Leave their Phase 1 checkboxes incomplete.
 
 ## Phase 2 — dbt analytics and first dashboards
 
@@ -111,17 +118,14 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 ## Assumptions
 
 - Initial market: Brazilian equities; initial scope: 12–20 tickers.
-- Airflow: Astro CLI standalone mode for local development; a time-limited managed Astro Deployment for the portfolio demonstration.
+- Airflow: Astro CLI standalone mode locally. Scheduled collection runs only while the local process and credentials are available; no managed Astro deployment.
 - Dashboard: self-hosted Metabase in Docker.
 - Snowflake: trial only, no post-trial paid runtime.
 - Website delivery: intentionally deferred.
-- Agents to use during implementation: one implementation agent; one reviewer for Airflow scheduling, data grain/idempotency, Snowflake cost controls, and Slim CI.
 
 ## References
 
 - [Astro CLI standalone mode](https://www.astronomer.io/docs/astro/cli/release-notes/)
-- [Astro trial terms](https://www.astronomer.io/docs/astro/trial/)
-- [Astro deployment guidance](https://www.astronomer.io/docs/astro/deploy-code/)
 - [Snowflake trial documentation](https://docs.snowflake.com/en/user-guide/admin-trial-account)
 - [AWS S3 FAQ](https://aws.amazon.com/s3/faqs/)
 - [Metabase Docker guidance](https://www.metabase.com/docs/latest/installation-and-operation/running-metabase-on-docker)

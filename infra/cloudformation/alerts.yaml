@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Pipeline failure-alert topic for the B3 market analytics project.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: b3-market-analytics
+    Description: Lowercase project identifier used for names and tags.
+    AllowedPattern: "^[a-z][a-z0-9-]{2,31}$"
+
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    Description: Email address that receives pipeline failure notifications.
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+
+Resources:
+  PipelineAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName:
+        Fn::Sub: "${ProjectName}-pipeline-alerts"
+      Subscription:
+        - Endpoint:
+            Ref: AlertEmail
+          Protocol: email
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: ManagedBy
+          Value: CloudFormation
+
+Outputs:
+  PipelineAlertTopicArn:
+    Description: SNS topic for Airflow DAG failure notifications in us-east-1.
+    Value:
+      Ref: PipelineAlertTopic

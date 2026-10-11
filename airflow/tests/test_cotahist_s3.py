@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 from pathlib import Path
 
 import pytest
 
-from include.cotahist_raw import SourceError
-from include.cotahist_s3 import raw_key, upload_validated
+from include.cotahist.cotahist_raw import SourceError
+from include.cotahist.cotahist_s3 import (
+    download_raw,
+    raw_key,
+    read_manifest,
+    record_rejection,
+    upload_validated,
+)
 
 
 class Missing(Exception):
@@ -35,6 +43,9 @@ class MemoryS3:
         self.put_count += 1
         return {"VersionId": "v1"}
 
+    def get_object(self, *, Bucket: str, Key: str, **kwargs) -> dict:
+        return {"Body": io.BytesIO(self.objects[(Bucket, Key)]["Body"])}
+
 
 def test_raw_upload_is_immutable_and_replay_safe(tmp_path: Path) -> None:
     path = tmp_path / "COTAHIST_D01092026.ZIP"
@@ -49,6 +60,8 @@ def test_raw_upload_is_immutable_and_replay_safe(tmp_path: Path) -> None:
     first = upload_validated(manifest, "bucket", client)
     assert first["uploaded"] is True
     assert client.put_count == 2
+    assert download_raw(first, tmp_path / "read-back.zip", client).read_bytes() == b"archive"
+    assert read_manifest(first, client)["zip_sha256"] == manifest["zip_sha256"]
     assert upload_validated(manifest, "bucket", client)["uploaded"] is False
     assert client.put_count == 2
     assert raw_key(path.name) == "raw/b3/cotahist/granularity=daily/trade_date=2026-09-01/COTAHIST_D01092026.ZIP"
@@ -62,11 +75,24 @@ def test_raw_upload_is_immutable_and_replay_safe(tmp_path: Path) -> None:
     assert client.put_count == 2
 
 
+def test_rejection_report_contains_reason_without_raw_zip(tmp_path: Path) -> None:
+    client = MemoryS3()
+    key = record_rejection(
+        "bucket", name="COTAHIST_D01092026.ZIP", source_url="https://example.test/source",
+        reason="bad trailer", run_id="test-run", client=client,
+    )
+    report = json.loads(client.objects[("bucket", key)]["Body"])
+    assert report["reason"] == "bad trailer"
+    assert key.startswith("rejected/")
+    assert len(client.objects) == 1
+
+
 def test_changed_file_after_validation_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "COTAHIST_A2025.ZIP"
     path.write_bytes(b"changed")
     manifest = {"archive_path": str(path), "archive_name": path.name,
                 "zip_sha256": hashlib.sha256(b"original").hexdigest(),
+                "zip_size_bytes": len(b"original"),
                 "validation_status": "passed"}
     with pytest.raises(SourceError, match="changed after validation"):
         upload_validated(manifest, "bucket", MemoryS3())

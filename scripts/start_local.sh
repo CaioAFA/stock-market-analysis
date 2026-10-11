@@ -4,6 +4,17 @@ set -euo pipefail
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_dir"
 
+if [[ -f infra/cloudformation/aws.env.local ]]; then
+  set -a
+  source infra/cloudformation/aws.env.local
+  set +a
+fi
+if [[ -f airflow/.env ]]; then
+  set -a
+  source airflow/.env
+  set +a
+fi
+
 if ! command -v astro >/dev/null 2>&1; then
   printf 'Astro CLI is required. See README.md for installation guidance.\n' >&2
   exit 127

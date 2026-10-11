@@ -13,9 +13,16 @@ fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 sql_file="${script_dir}/../infra/snowflake/bootstrap.sql"
+bronze_sql_file="${script_dir}/../infra/snowflake/bronze.sql"
 
 snow sql \
   --connection "$1" \
   --filename "$sql_file" \
+  --local-only \
+  --enable-templating NONE
+
+snow sql \
+  --connection "$1" \
+  --filename "$bronze_sql_file" \
   --local-only \
   --enable-templating NONE

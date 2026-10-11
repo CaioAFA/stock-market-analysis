@@ -3,6 +3,7 @@ data/cotahist/
 
 # Local infrastructure parameters may contain personal contact information.
 infra/cloudformation/parameters.local.json
+infra/cloudformation/alert-parameters.local.json
 infra/cloudformation/aws.env.local
 
 # Generated local Metabase credentials.
