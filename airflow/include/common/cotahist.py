@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Final
 
 
 ARCHIVE_PATTERN = re.compile(r"^COTAHIST_(?P<kind>[DA])(?P<period>\d{4}|\d{8})\.ZIP$")
@@ -15,6 +16,58 @@ NUMERIC_FIELDS = (
     (188, 201), (201, 202), (202, 210), (210, 217), (217, 230),
     (242, 245),
 )
+
+
+FixedWidthField = tuple[str, int, int]
+
+HEADER_FIELDS: Final[tuple[FixedWidthField, ...]] = (
+    ("archive_identifier_raw", 2, 15),
+    ("source_organization_raw", 15, 23),
+    ("generation_date_raw", 23, 31),
+)
+TRAILER_FIELDS: Final[tuple[FixedWidthField, ...]] = (
+    *HEADER_FIELDS,
+    ("declared_detail_count_raw", 31, 42),
+)
+DETAIL_FIELDS: Final[tuple[FixedWidthField, ...]] = (
+    ("trade_date_raw", 2, 10),
+    ("bdi_code_raw", 10, 12),
+    ("ticker_raw", 12, 24),
+    ("market_type_raw", 24, 27),
+    ("issuer_name_raw", 27, 39),
+    ("security_specification_raw", 39, 49),
+    ("term_raw", 49, 52),
+    ("reference_currency_raw", 52, 56),
+    ("open_price_raw", 56, 69),
+    ("high_price_raw", 69, 82),
+    ("low_price_raw", 82, 95),
+    ("average_price_raw", 95, 108),
+    ("close_price_raw", 108, 121),
+    ("best_bid_price_raw", 121, 134),
+    ("best_ask_price_raw", 134, 147),
+    ("trade_count_raw", 147, 152),
+    ("traded_quantity_raw", 152, 170),
+    ("traded_volume_raw", 170, 188),
+    ("exercise_price_raw", 188, 201),
+    ("option_indicator_raw", 201, 202),
+    ("maturity_date_raw", 202, 210),
+    ("quotation_factor_raw", 210, 217),
+    ("exercise_price_points_raw", 217, 230),
+    ("isin_raw", 230, 242),
+    ("distribution_number_raw", 242, 245),
+)
+COTAHIST_LINE_FIELD_NAMES: Final[tuple[str, ...]] = tuple(
+    dict.fromkeys(
+        field[0]
+        for fields in (HEADER_FIELDS, TRAILER_FIELDS, DETAIL_FIELDS)
+        for field in fields
+    )
+)
+COTAHIST_FIELDS_BY_RECORD_TYPE: Final[dict[str, tuple[FixedWidthField, ...]]] = {
+    "00": HEADER_FIELDS,
+    "01": DETAIL_FIELDS,
+    "99": TRAILER_FIELDS,
+}
 
 
 SELECTED_TICKERS = frozenset({
@@ -71,3 +124,20 @@ def raw_key(name: str) -> str:
         return f"raw/b3/cotahist/granularity=daily/trade_date={period.trade_date}/{name}"
 
     return f"raw/b3/cotahist/granularity=annual/year={period.year}/{name}"
+
+
+def parse_source_fields(record: str) -> dict[str, str | None]:
+    """Return lossless fixed-width fields for one validated COTAHIST record.
+
+    Every returned value is an untrimmed source slice; fields not applicable to
+    the record type are ``None``. For example, a detail ticker remains exactly
+    12 characters wide, including any source padding.
+    """
+    if len(record) != RECORD_LENGTH:
+        raise ValueError(f"expected {RECORD_LENGTH}-character record; found {len(record)}")
+
+    parsed: dict[str, str | None] = dict.fromkeys(COTAHIST_LINE_FIELD_NAMES)
+    for name, start, end in COTAHIST_FIELDS_BY_RECORD_TYPE.get(record[:2], ()):
+        parsed[name] = record[start:end]
+
+    return parsed

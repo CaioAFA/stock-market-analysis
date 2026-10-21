@@ -1,0 +1,16 @@
+name: b3_market
+
+profile: b3_market
+
+seed-paths: ["seeds"]
+model-paths: ["models"]
+macro-paths: ["macros"]
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  b3_market:
+    +static_analysis: strict
+    silver:
+      +materialized: table

@@ -1,0 +1,27 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: Lossless COTAHIST records retained from immutable S3 archives.
+    database: B3_MARKET
+    schema: BRONZE
+    tables:
+      - name: cotahist_line
+        description: One fixed-width COTAHIST TXT line per S3 object version and line number.
+        columns:
+          - name: S3_BUCKET
+            data_tests:
+              - not_null
+          - name: S3_KEY
+            data_tests:
+              - not_null
+          - name: LINE_NUMBER
+            data_tests:
+              - not_null
+          - name: RECORD_TYPE
+            data_tests:
+              - not_null
+          - name: LOADED_AT_UTC
+            description: UTC timestamp when this source line entered Snowflake.
+            data_tests:
+              - not_null

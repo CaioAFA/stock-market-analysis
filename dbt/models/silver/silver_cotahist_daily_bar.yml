@@ -1,0 +1,87 @@
+version: 2
+
+models:
+  - name: silver_cotahist_daily_bar
+    config:
+      schema: SILVER
+    
+    description: >
+      Parsed daily COTAHIST detail records at the retained source-line grain.
+      It intentionally does not deduplicate overlapping daily and annual archives.
+
+    data_tests:
+      - dbt_expectations.expect_table_row_count_to_equal_other_table:
+          arguments:
+            compare_model: "{{ source('bronze', 'cotahist_line') }}"
+            compare_row_condition: "record_type = '01' AND market_type_raw in (10, 20)"
+
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - trade_date
+              - ticker
+          config:
+            where: "market_type in (10, 20)"
+
+    columns:
+      - name: source_line_key
+        description: Stable identity for one line in one retained S3 object version.
+        data_tests:
+          - not_null
+          - unique
+      
+      - name: trade_date
+        description: Source trading date; this is not an intraday timestamp.
+        data_tests:
+          - not_null
+      
+      - name: ticker
+        data_tests:
+          - not_null
+      
+      - name: s3_bucket
+        data_tests:
+          - not_null
+      
+      - name: s3_key
+        data_tests:
+          - not_null
+      
+      - name: line_number
+        data_tests:
+          - not_null
+
+      - name: open_price
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "> 0"
+
+      - name: high_price
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "> 0"
+
+      - name: low_price
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "> 0"
+
+      - name: average_price
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "> 0"
+
+      - name: close_price
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "> 0"

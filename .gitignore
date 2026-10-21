@@ -8,3 +8,5 @@ infra/cloudformation/aws.env.local
 
 # Generated local Metabase credentials.
 .env
+
+logs/

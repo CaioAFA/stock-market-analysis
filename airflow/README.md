@@ -44,9 +44,11 @@ airflow backfill create --dag-id b3_cotahist_daily \
 
 Each archive stays in one task-local download directory through validation and
 S3 upload. The bronze task reads the immutable ZIP back from S3 and loads every
-numbered TXT line, including header and trailer. Reconciliation checks every
-ordered raw text line against bronze. XCom contains only small S3 references
-and counts. Market-data findings are recorded without filtering bronze.
+numbered TXT line, including header and trailer. It retains exact raw text and
+untrimmed fixed-width source fields without numeric conversion, price scaling,
+filtering, or deduplication. Reconciliation checks every ordered raw text line
+against bronze. XCom contains only small S3 references and counts. Market-data
+findings are recorded without filtering bronze.
 
 A failed DAG run publishes one SNS message. The SNS email subscription must be
 confirmed before it can deliver. If the local Airflow process is stopped or

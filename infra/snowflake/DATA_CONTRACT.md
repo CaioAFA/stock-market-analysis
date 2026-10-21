@@ -26,7 +26,9 @@ Load **every line** of the TXT member, including its header, all detail
 records, and its trailer. Do not restrict tickers, market types, dates, or
 record types. Do not deduplicate or discard records because of data-quality
 findings. Keep the original line text as a string without trimming, numeric
-conversion, price scaling, or field replacement. Preserve source order with a
+conversion, price scaling, or field replacement. Bronze also exposes each
+documented fixed-width field as its exact, untrimmed character slice; fields
+not present for a header or trailer are null. Preserve source order with a
 one-based `line_number`. The ZIP in S3 remains the byte-exact source, including
 its original line endings.
 
@@ -35,7 +37,7 @@ Two Snowflake bronze tables are proposed:
 | Table | Grain | Key and contents |
 | --- | --- | --- |
 | `bronze_cotahist_file` | One validated S3 object version | S3 bucket, key, and version ID; source URL, `fetched_at_utc`, `loaded_at_utc`, filenames, byte sizes, header generation date, observed line count, validation status. |
-| `bronze_cotahist_line` | One TXT line from one S3 object version | (S3 bucket, key, version ID, `line_number`); exact `raw_line`, record type from the first two characters, and `loaded_at_utc`. |
+| `bronze_cotahist_line` | One TXT line from one S3 object version | (S3 bucket, key, version ID, `line_number`); exact `raw_line`, record type, lossless fixed-width source fields, and `loaded_at_utc`. |
 
 The source-record identity is (S3 bucket, key, version ID, `line_number`).
 Replaying the same S3 object version must not add another file or line.

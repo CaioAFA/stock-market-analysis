@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import zipfile
 from datetime import date
@@ -67,7 +66,6 @@ def test_daily_manifest_counts_every_line(tmp_path: Path) -> None:
     manifest = check(path)
     assert manifest["line_count"] == 3
     assert manifest["detail_count"] == 1
-    assert manifest["zip_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert manifest["fetched_at_utc"] == "2026-09-02T04:00:00+00:00"
     assert manifest["validation_status"] == "passed"
     assert manifest["quality_findings"]["selected_cash_count"] == 1

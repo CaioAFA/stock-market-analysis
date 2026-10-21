@@ -50,20 +50,23 @@ or upgrade the account for this portfolio project.
 
 ## Rebuild existing COTAHIST bronze tables
 
-The hash-free COTAHIST schema is a destructive replacement of the original
-hash-keyed tables. After confirming the raw archives are retained in S3, run
-this one-time migration as `ACCOUNTADMIN` and reload the archives through the
-Airflow backfill DAG:
+The lossless field-level COTAHIST schema is a destructive replacement of the
+previous bronze tables. After confirming the raw archives are retained in S3,
+run this one-time migration as `ACCOUNTADMIN`, rerun `bronze.sql` to create the
+new tables, then reload the archives through the Airflow backfill DAG:
 
 ```bash
 snow sql --connection b3-market-trial \
   --filename infra/snowflake/migrate_cotahist_bronze_without_hashes.sql \
   --local-only --enable-templating NONE
+snow sql --connection b3-market-trial \
+  --filename infra/snowflake/bronze.sql \
+  --local-only --enable-templating NONE
 ```
 
 The migration drops both COTAHIST bronze tables and their existing rows before
-recreating them with S3 bucket, key, and version identity. Normal bootstrap
-reruns remain non-destructive.
+recreating them with S3 bucket, key, version identity, exact source text, and
+untrimmed fixed-width fields. Normal bootstrap reruns remain non-destructive.
 
 ## Local Airflow ingestion account
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from include.common.connections import connect_snowflake
+from include.common.cotahist import COTAHIST_LINE_FIELD_NAMES, parse_source_fields
 from include.cotahist.cotahist_raw import SourceError, validate_archive
 from include.cotahist.cotahist_s3 import download_raw, read_manifest
 
@@ -17,6 +18,16 @@ LOGGER = logging.getLogger(__name__)
 
 FILE_TABLE = "B3_MARKET.BRONZE.COTAHIST_FILE"
 LINE_TABLE = "B3_MARKET.BRONZE.COTAHIST_LINE"
+STAGED_FIELD_COLUMNS = ", ".join(
+    f"{name.upper()} VARCHAR" for name in COTAHIST_LINE_FIELD_NAMES
+)
+STAGED_FIELD_SELECT = ", ".join(
+    f"$1:{name}::VARCHAR {name.upper()}" for name in COTAHIST_LINE_FIELD_NAMES
+)
+LINE_FIELD_COLUMNS = ", ".join(name.upper() for name in COTAHIST_LINE_FIELD_NAMES)
+LINE_FIELD_SOURCE_COLUMNS = ", ".join(
+    f"source.{name.upper()}" for name in COTAHIST_LINE_FIELD_NAMES
+)
 
 
 def _write_numbered_lines(zip_path: Path, member_name: str, destination: Path) -> int:
@@ -27,7 +38,16 @@ def _write_numbered_lines(zip_path: Path, member_name: str, destination: Path) -
         with destination.open("w", encoding="utf-8", newline="\n") as output:
             for count, raw in enumerate(source, 1):
                 line = raw.removesuffix(b"\n").removesuffix(b"\r").decode("latin-1")
-                output.write(json.dumps({"line_number": count, "raw_line": line}, ensure_ascii=False))
+                output.write(
+                    json.dumps(
+                        {
+                            "line_number": count,
+                            "raw_line": line,
+                            **parse_source_fields(line),
+                        },
+                        ensure_ascii=False,
+                    )
+                )
                 output.write("\n")
 
     return count
@@ -37,11 +57,15 @@ def _stage_lines(cursor: Any, json_path: Path, expected_count: int) -> None:
     """Copy numbered JSONL records into a temporary Snowflake staging table."""
     LOGGER.info("Staging %s numbered COTAHIST lines in Snowflake", expected_count)
     cursor.execute("CREATE TEMP STAGE COTAHIST_INGEST_STAGE FILE_FORMAT = (TYPE = JSON)")
-    cursor.execute("CREATE TEMP TABLE COTAHIST_INGEST_LINE (LINE_NUMBER NUMBER, RAW_LINE VARCHAR(245))")
+    cursor.execute(
+        "CREATE TEMP TABLE COTAHIST_INGEST_LINE "
+        f"(LINE_NUMBER NUMBER, RAW_LINE VARCHAR(245), {STAGED_FIELD_COLUMNS})"
+    )
     cursor.execute(f"PUT 'file://{json_path}' @COTAHIST_INGEST_STAGE AUTO_COMPRESS=TRUE")
-    cursor.execute("""
+    cursor.execute(f"""
         COPY INTO COTAHIST_INGEST_LINE
-        FROM (SELECT $1:line_number::NUMBER, $1:raw_line::VARCHAR
+        FROM (SELECT $1:line_number::NUMBER LINE_NUMBER, $1:raw_line::VARCHAR RAW_LINE,
+                     {STAGED_FIELD_SELECT}
               FROM @COTAHIST_INGEST_STAGE)
         FILE_FORMAT = (TYPE = JSON)
         ON_ERROR = ABORT_STATEMENT
@@ -106,7 +130,7 @@ def _merge_lines_info(cursor: Any, reference: dict[str, Any]) -> None:
         MERGE INTO {LINE_TABLE} target
         USING (SELECT %s::VARCHAR S3_BUCKET, %s::VARCHAR S3_KEY,
                       %s::VARCHAR S3_VERSION_ID, LINE_NUMBER, RAW_LINE,
-                      LEFT(RAW_LINE, 2) RECORD_TYPE
+                      LEFT(RAW_LINE, 2) RECORD_TYPE, {LINE_FIELD_COLUMNS}
                FROM COTAHIST_INGEST_LINE) source
         ON target.S3_BUCKET = source.S3_BUCKET
            AND target.S3_KEY = source.S3_KEY
@@ -114,11 +138,12 @@ def _merge_lines_info(cursor: Any, reference: dict[str, Any]) -> None:
            AND target.LINE_NUMBER = source.LINE_NUMBER
         WHEN NOT MATCHED THEN INSERT (
             S3_BUCKET, S3_KEY, S3_VERSION_ID, LINE_NUMBER, RAW_LINE, RECORD_TYPE,
-            LOADED_AT_UTC
+            {LINE_FIELD_COLUMNS}, LOADED_AT_UTC
         ) VALUES (
             source.S3_BUCKET, source.S3_KEY, source.S3_VERSION_ID, source.LINE_NUMBER,
             source.RAW_LINE,
-            source.RECORD_TYPE, CONVERT_TIMEZONE('UTC', CURRENT_TIMESTAMP())
+            source.RECORD_TYPE, {LINE_FIELD_SOURCE_COLUMNS},
+            CONVERT_TIMEZONE('UTC', CURRENT_TIMESTAMP())
         )
     """, (reference["s3_bucket"], reference["s3_key"], reference.get("s3_version_id")))
 
