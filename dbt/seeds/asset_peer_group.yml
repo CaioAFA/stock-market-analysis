@@ -1,0 +1,30 @@
+version: 2
+
+seeds:
+  - name: asset_peer_group
+    config:
+      schema: BRONZE
+
+    description: >
+      Project-owned canonical mapping for the 20 curated equities and BOVA11.
+      Fractional tickers are derived in SILVER; this BRONZE seed must not
+      include tickers ending in F (they'll be created later).
+
+    columns:
+      - name: ticker
+        data_tests:
+          - not_null
+          - unique
+
+      - name: peer_group
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - Financials
+                  - Oil & Gas
+                  - Utilities
+                  - Materials & Industrials
+                  - Consumer & Services
+                  - Benchmark ETF

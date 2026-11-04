@@ -92,9 +92,15 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 
 ## Phase 2 — dbt analytics and first dashboards
 
+- [ ] Review the completed COTAHIST silver-model split before starting any other Phase 2 work: confirm `fct_cotahist_daily_bar`, `dim_asset`, the manual peer-group seed, dbt tests, and removal of `SILVER_COTAHIST_DAILY_BAR` meet the intended design.
 - [ ] Build `dim_asset`, `dim_sector`, trading-calendar models, canonical `fct_price_bar`, and gold marts for returns, rolling volatility, drawdown, volume variation, benchmark-relative performance, and same-sector comparisons.
 - [ ] Publish dbt documentation with source lineage, model descriptions, freshness expectations, tests, and an architecture diagram.
 - [ ] Build Metabase dashboards: market overview, ticker detail, sector comparison, price/volume trends, return ranking, volatility/drawdown, and pipeline-data freshness. Persist Metabase's own metadata in Postgres, not its disposable embedded database.
+
+### Session checkpoint — COTAHIST silver model split
+
+- Replaced the mixed silver model design with `fct_cotahist_daily_bar` at retained source-line grain and `dim_asset` at latest ticker state. The fact retains market-day and provenance attributes; the dimension owns issuer/security attributes and joins the project-owned manual peer-group seed for the 20 curated equities plus `BOVA11` as `Benchmark ETF`.
+- A full-refresh and a repeated incremental `dbt build --select cotahist_asset_peer_group fct_cotahist_daily_bar+` each passed all 29 nodes: source-line reconciliation, fact-to-dimension coverage, and exact seed mappings. Phase 2 remains incomplete because its canonical price fact, calendar, sectors, gold marts, documentation, and dashboards are not yet built.
 
 ## Phase 3 — Engineering credibility and Slim CI
 

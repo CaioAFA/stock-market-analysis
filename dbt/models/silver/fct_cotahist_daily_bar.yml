@@ -1,13 +1,14 @@
 version: 2
 
 models:
-  - name: silver_cotahist_daily_bar
+  - name: fct_cotahist_daily_bar
     config:
       schema: SILVER
-    
+
     description: >
-      Parsed daily COTAHIST detail records at the retained source-line grain.
-      It intentionally does not deduplicate overlapping daily and annual archives.
+      Parsed COTAHIST daily detail records at the retained source-line grain.
+      It intentionally preserves overlapping daily and annual archives rather
+      than creating a canonical ticker-and-date bar.
 
     data_tests:
       - dbt_expectations.expect_table_row_count_to_equal_other_table:
@@ -15,38 +16,35 @@ models:
             compare_model: "{{ source('bronze', 'cotahist_line') }}"
             compare_row_condition: "record_type = '01' AND market_type_raw in (10, 20)"
 
-      - dbt_utils.unique_combination_of_columns:
-          arguments:
-            combination_of_columns:
-              - trade_date
-              - ticker
-          config:
-            where: "market_type in (10, 20)"
-
     columns:
       - name: source_line_key
         description: Stable identity for one line in one retained S3 object version.
         data_tests:
           - not_null
           - unique
-      
+
       - name: trade_date
         description: Source trading date; this is not an intraday timestamp.
         data_tests:
           - not_null
-      
+
       - name: ticker
+        description: B3 ticker.
         data_tests:
           - not_null
-      
+          - relationships:
+              arguments:
+                to: "{{ ref('dim_asset') }}"
+                field: ticker
+
       - name: s3_bucket
         data_tests:
           - not_null
-      
+
       - name: s3_key
         data_tests:
           - not_null
-      
+
       - name: line_number
         data_tests:
           - not_null

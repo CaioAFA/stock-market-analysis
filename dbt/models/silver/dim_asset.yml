@@ -1,0 +1,39 @@
+version: 2
+
+models:
+  - name: dim_asset
+    config:
+      schema: SILVER
+
+    description: >
+      Latest observed COTAHIST asset attributes, one row per ticker in
+      fct_cotahist_daily_bar. Attributes are selected by loaded_at_utc and then
+      source_line_key; peer_group comes from the project-owned SILVER mapping,
+      which includes derived fractional tickers.
+
+    columns:
+      - name: ticker
+        description: B3 ticker and primary key for the latest-state asset dimension.
+        data_tests:
+          - not_null
+          - unique
+
+      - name: issuer_name
+        description: Latest observed issuer name from COTAHIST.
+
+      - name: security_specification
+        description: Latest observed security specification from COTAHIST.
+
+      - name: isin
+        description: Latest observed ISIN from COTAHIST.
+
+      - name: term
+        description: Latest observed COTAHIST term.
+
+      - name: reference_currency
+        description: Latest observed COTAHIST reference currency.
+
+      - name: peer_group
+        description: >
+          Project-owned manual peer-group classification. It is null for
+          instruments outside the curated project universe.

@@ -1,0 +1,23 @@
+version: 2
+
+models:
+  - name: silver_asset_peer_group
+    config:
+      alias: asset_peer_group
+      schema: SILVER
+
+    description: >
+      Peer-group mappings copied from the BRONZE canonical seed with one
+      programmatically derived fractional ticker for each canonical ticker.
+
+    columns:
+      - name: ticker
+        description: Canonical or derived fractional B3 ticker.
+        data_tests:
+          - not_null
+          - unique
+
+      - name: peer_group
+        description: Manual peer-group classification (see seeds files).
+        data_tests:
+          - not_null
