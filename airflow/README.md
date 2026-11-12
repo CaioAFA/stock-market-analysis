@@ -1,73 +1,153 @@
-# B3 Market Airflow project
+# B3 Market Airflow
 
-Astro CLI runs Airflow locally in standalone mode. This project will not be
-hosted on managed Astro. From this directory, use `astro dev start --standalone`,
-`astro dev parse --standalone`, and `astro dev stop --standalone`. Scheduled runs
-happen only while the local Airflow process is running and its AWS/Snowflake
-credentials remain valid.
+This project runs Apache Airflow 3 in Docker Compose. PostgreSQL stores the
+Airflow metadata database; SQLite and Astro standalone are no longer used.
+The stack is intended to run continuously on one trusted host.
 
-## Local settings
+## First-time setup
 
-Copy `.env.example` to the ignored `.env` and fill in the private S3 bucket and
-SNS topic ARN. `scripts/start_local.sh` loads that file and the ignored
-`infra/cloudformation/aws.env.local` profile selection before starting Astro.
-Renew the AWS IAM Identity Center login when it expires. No AWS keys or
-Snowflake credentials belong in committed files.
-
-The Snowflake loader reads an Airflow connection named `b3_market_snowflake`.
-It uses the connection login as the Snowflake service username, the password
-as the encrypted private key's passphrase, and two JSON extra fields:
-`account` and `private_key_file`. It always uses `B3_MARKET_WH`,
-`B3_MARKET.BRONZE`, and `B3_MARKET_INGEST_ROLE`. Create the service user and
-key pair as described in [the Snowflake guide](../infra/snowflake/README.md).
-Store the key under the ignored `auth/` directory with mode `0600`, or at an
-absolute path outside this repository. Restart Astro after changing
-`requirements.txt` or its environment.
-
-The `b3_snowflake_ingest` Airflow pool has one slot and serializes bronze loads
-across both DAGs. `airflow_settings.yaml` creates it for local development.
-
-## COTAHIST DAGs
-
-`b3_cotahist_daily` starts at 20:00 São Paulo time on weekdays. It skips B3
-holidays and waits for the day's ZIP using a rescheduling sensor. It checks
-publication every 30 minutes and fails with an SNS alert after 13 hours.
-Manually trigger a date with `{"trade_date": "2026-09-01"}`.
-
-Use Airflow's native backfill command for historical ranges. It creates runs
-for the daily schedule; the DAG skips B3 holidays:
+Install Docker Engine with Docker Compose v2 and give Docker at least 4 GB of
+memory. Copy `.env.example` to the ignored `.env`, then set every required
+value. Keep `.env`, `auth/`, and host AWS credentials out of Git.
 
 ```bash
-airflow backfill create --dag-id b3_cotahist_daily \
-  --from-date 2025-10-01 --to-date 2026-10-09 --max-active-runs 1
+cp .env.example .env
+openssl rand -hex 32                 # POSTGRES_PASSWORD
+openssl rand -base64 32 | tr '+/' '-_' # AIRFLOW_FERNET_KEY
+openssl rand -hex 32                 # AIRFLOW_INTERNAL_API_SECRET_KEY
+openssl rand -hex 32                 # AIRFLOW_API_AUTH_JWT_SECRET
+id -u                                # AIRFLOW_UID
 ```
 
-Each archive stays in one task-local download directory through validation and
-S3 upload. The bronze task reads the immutable ZIP back from S3 and loads every
-numbered TXT line, including header and trailer. It retains exact raw text and
-untrimmed fixed-width source fields without numeric conversion, price scaling,
-filtering, or deduplication. Reconciliation checks every ordered raw text line
-against bronze. XCom contains only small S3 references and counts. Market-data
-findings are recorded without filtering bronze.
+Set `AWS_CONFIG_DIR` to the absolute host directory containing your AWS
+`config`, `credentials`, and SSO cache files (normally `$HOME/.aws`). Set
+`AWS_PROFILE` to the configured profile. Renew its credentials on the host
+before they expire:
 
-A failed DAG run publishes one SNS message. The SNS email subscription must be
-confirmed before it can deliver. If the local Airflow process is stopped or
-its credentials expire, no scheduled collection or alert is guaranteed; rerun
-missed dates with Airflow's native backfill command after restoring service.
+```bash
+aws sso login --profile "$AWS_PROFILE"
+```
 
-To verify a confirmed subscription, manually trigger `b3_sns_subscription_test`.
-Its only task intentionally fails once, which invokes the normal failure callback
-and should send one email alert. Do not retry the task; the DAG disables retries
-to keep the test to one notification per run.
+Place the Snowflake private key in the ignored `auth/` directory. In
+`AIRFLOW_CONN_SNOWFLAKE` URI or JSON value, set `private_key_file` to the
+matching container path, for example `/opt/airflow/auth/snowflake_ingest.p8`.
+Airflow resolves the
+`Snowflake` connection directly from this environment variable; the initializer
+creates the `b3_snowflake_ingest` pool.
+
+## Start and stop
+
+Build, migrate the metadata database, configure the Airflow administrator, and
+start the services:
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+Open the UI at <http://127.0.0.1:8080> and sign in with
+`AIRFLOW_ADMIN_USERNAME`. Airflow generates the password once and stores it in
+the persistent `airflow_auth` volume; retrieve it with:
+
+```bash
+docker compose exec airflow-api-server cat /opt/airflow/auth-state/passwords.json
+```
+
+The port is host-local; use an SSH tunnel to access it from another machine.
+Airflow's bundled Simple Auth Manager is suitable only for this host-local,
+trusted-user deployment. Add a production auth manager before exposing the UI.
+
+Stop services without deleting run history, connections, variables, or logs:
+
+```bash
+docker compose down
+```
+
+Start an already-built stack again:
+
+```bash
+docker compose up -d
+```
+
+The `dags/` and `include/` directories are mounted read-only into every Airflow
+service. DAG edits are picked up by the DAG processor without rebuilding the
+image. After an `include/` helper edit, restart the scheduler and DAG processor
+to reload the shared module:
+
+```bash
+docker compose restart airflow-scheduler airflow-dag-processor
+```
+
+Rebuild and recreate the Airflow services only after a dependency or Dockerfile
+change:
+
+```bash
+docker compose up -d --build
+```
+
+Useful operational commands:
+
+```bash
+docker compose logs -f airflow-scheduler
+docker compose logs -f airflow-dag-processor
+docker compose run --rm airflow-cli dags list
+```
+
+Do not use a host-installed `airflow` executable. It can point at an unrelated
+SQLite database. Always run administration and backfills through `airflow-cli`.
+
+## Backfill COTAHIST
+
+Run the normal stack first, then create the backfill through the Compose CLI
+service:
+
+```bash
+docker compose run --rm airflow-cli backfill create \
+  --dag-id b3_cotahist_daily \
+  --from-date 2025-01-01 \
+  --to-date 2026-11-05 \
+  --max-active-runs 1 \
+  --reprocess-behavior completed
+```
+
+The daily DAG starts at 20:00 São Paulo time on weekdays and skips B3 holidays.
+It writes immutable B3 source archives to S3, then loads and reconciles their
+raw lines in Snowflake bronze. Backfills use the same behavior.
+
+## Data persistence and recovery
+
+`docker compose down` preserves the `postgres_data`, `airflow_logs`, and
+`airflow_auth` named volumes. To back up metadata, run:
+
+```bash
+docker compose exec -T postgres pg_dump -U airflow airflow > airflow-metadata.sql
+```
+
+Restore only after stopping the Airflow services and confirming the target
+database and backup file. Leave `postgres` running for the restore command:
+
+```bash
+docker compose exec -T postgres psql -U airflow -d airflow < airflow-metadata.sql
+```
+
+To deliberately erase all Airflow metadata and logs, stop the stack and remove
+its volumes. This cannot be undone without a backup:
+
+```bash
+docker compose down --volumes
+```
 
 ## Checks
 
-From the repository root:
+Run unit tests from the repository root:
 
 ```bash
 PYTHONPATH=airflow airflow/.venv/bin/python -m pytest -q airflow/tests
-cd airflow && astro dev parse --standalone
 ```
 
-The project intentionally keeps downloaded B3 ZIPs out of Git. The raw/bronze
-contract is in [DATA_CONTRACT.md](../infra/snowflake/DATA_CONTRACT.md).
+For Compose validation and in-container DAG parsing:
+
+```bash
+docker compose config --quiet
+docker compose run --rm airflow-cli dags list
+```

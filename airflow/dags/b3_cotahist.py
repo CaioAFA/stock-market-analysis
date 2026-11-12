@@ -8,7 +8,7 @@ from typing import Any
 
 import pendulum
 from airflow.sdk import dag, get_current_context, task
-from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
+from airflow.sdk.exceptions import AirflowFailException
 
 from include.alerts import notify_dag_failure
 from include.config import DEFAULT_TIME_ZONE, raw_bucket, staging_dir
@@ -40,8 +40,8 @@ def _iso_date_to_date(value: object, name: str) -> date:
 
 
 @task
-def daily_trade_date() -> str:
-    """Choose the configured date or the scheduled São Paulo trading date."""
+def daily_trade_date() -> str | None:
+    """Choose a COTAHIST trading date, or return ``None`` for a market closure."""
     context = get_current_context()
     conf = context["dag_run"].conf or {}
 
@@ -54,7 +54,8 @@ def daily_trade_date() -> str:
 
     try:
         if not is_trading_day(day):
-            raise AirflowSkipException(f"B3 equities closed on {day}")
+            logging.info("B3 equities closed on %s; COTAHIST ingestion will not run", day)
+            return None
     except ValueError as exc:
         raise AirflowFailException(str(exc)) from exc
 
@@ -64,8 +65,12 @@ def daily_trade_date() -> str:
 
 
 @task
-def ingest_raw(trade_date: str) -> dict[str, Any]:
+def ingest_raw(trade_date: str | None) -> dict[str, Any] | None:
     """Download, validate, and persist one day's archive in raw S3."""
+    if trade_date is None:
+        logging.info("Skipping raw ingestion because B3 equities are closed")
+        return None
+
     run_id = get_current_context()["dag_run"].run_id
 
     logging.info("Starting raw ingestion task for trade date %s", trade_date)
@@ -76,8 +81,12 @@ def ingest_raw(trade_date: str) -> dict[str, Any]:
 
 
 @task
-def load_bronze(reference: dict[str, Any]) -> dict[str, Any]:
+def load_bronze(reference: dict[str, Any] | None) -> dict[str, Any] | None:
     """Load the raw archive represented by ``reference`` into Snowflake bronze."""
+    if reference is None:
+        logging.info("Skipping bronze load because no raw COTAHIST archive was ingested")
+        return None
+
     logging.info("Starting bronze load task for %s", reference["s3_key"])
     result = load_source_lines(reference)
     logging.info("Finished bronze load task for %s", reference["s3_key"])
@@ -86,8 +95,12 @@ def load_bronze(reference: dict[str, Any]) -> dict[str, Any]:
 
 
 @task
-def reconcile(reference: dict[str, Any]) -> None:
+def reconcile(reference: dict[str, Any] | None) -> None:
     """Verify the Snowflake bronze rows for a raw archive reference."""
+    if reference is None:
+        logging.info("Skipping bronze reconciliation because no raw COTAHIST archive was ingested")
+        return
+
     logging.info("Starting bronze reconciliation task for %s", reference["s3_key"])
     result = check_bronze(reference)
 
@@ -97,7 +110,7 @@ def reconcile(reference: dict[str, Any]) -> None:
 @dag(
     dag_id="b3_cotahist_daily",
     description="Collect published B3 daily quotations into raw S3 and bronze",
-    start_date=pendulum.datetime(2026, 9, 23, tz=DEFAULT_TIME_ZONE),
+    start_date=pendulum.datetime(2025, 1, 1, tz=DEFAULT_TIME_ZONE),
     schedule="0 20 * * 1-5",
     catchup=False,
     on_failure_callback=notify_dag_failure,

@@ -19,6 +19,7 @@ from include.common.cotahist import (
     RECORD_LENGTH,
     SELECTED_TICKERS,
     ArchivePeriod,
+    decode_source_record,
     parse_archive_name,
 )
 
@@ -194,7 +195,7 @@ def _validate_detail(record: str, line_number: int, period: ArchivePeriod, summa
 
 
 def _validate_trailer(record: str, line_number: int, period: ArchivePeriod, summary: ArchiveSummary) -> None:
-    """Validate the trailer record against the accumulated detail count."""
+    """Validate a trailer that declares either detail or total record count."""
     if record[:2] != "99" or record[2:15] != f"COTAHIST.{period.year}":
         raise SourceError(f"line {line_number}: invalid trailer")
 
@@ -203,8 +204,13 @@ def _validate_trailer(record: str, line_number: int, period: ArchivePeriod, summ
 
     _source_date(record[23:31], "trailer generation", line_number)
 
-    if not record[31:42].isdigit() or int(record[31:42]) != summary.detail_count:
-        raise SourceError(f"line {line_number}: trailer detail count does not match {summary.detail_count}")
+    trailer_count = record[31:42]
+    expected_counts = (summary.detail_count, line_number)
+    logging.info(f'Expected counts: {expected_counts}')
+    if not trailer_count.isdigit() or int(trailer_count) not in expected_counts:
+        raise SourceError(
+            f"line {line_number}: trailer count does not match detail or total record count"
+        )
 
 
 def _validate_txt(archive: zipfile.ZipFile, member: zipfile.ZipInfo, period: ArchivePeriod) -> ArchiveSummary:
@@ -215,11 +221,12 @@ def _validate_txt(archive: zipfile.ZipFile, member: zipfile.ZipInfo, period: Arc
     with archive.open(member) as source:
         for line_number, raw in enumerate(source, 1):
             record = raw.removesuffix(b"\n").removesuffix(b"\r")
+            text = decode_source_record(record)
 
-            if len(record) != RECORD_LENGTH:
-                raise SourceError(f"line {line_number}: expected {RECORD_LENGTH} bytes; found {len(record)}")
-
-            text = record.decode("latin-1")
+            if len(text) != RECORD_LENGTH:
+                raise SourceError(
+                    f"line {line_number}: expected {RECORD_LENGTH} characters; found {len(text)}"
+                )
 
             if line_number == 1:
                 summary.generation_date = _validate_header(text, period)
@@ -242,6 +249,16 @@ def _validate_txt(archive: zipfile.ZipFile, member: zipfile.ZipInfo, period: Arc
         raise SourceError("TXT line count does not match header/detail/trailer structure")
 
     return summary
+
+
+def _expected_member_names(path: Path, period: ArchivePeriod) -> frozenset[str]:
+    """Return the B3 TXT names allowed for a validated archive filename."""
+    names = {f"{path.stem}.TXT"}
+
+    if period.trade_date is not None:
+        names.add(f"COTAHIST_D{period.trade_date:%Y%m%d}.TXT")
+
+    return frozenset(names)
 
 
 def validate_archive(
@@ -273,7 +290,7 @@ def validate_archive(
 
             member = members[0]
 
-            if member.filename != f"{path.stem}.TXT":
+            if member.filename not in _expected_member_names(path, period):
                 raise SourceError(f"archive/member name mismatch: {member.filename}")
 
             if member.file_size > MAX_TXT_BYTES:

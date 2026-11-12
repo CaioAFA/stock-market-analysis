@@ -59,6 +59,23 @@ def test_numbered_lines_preserve_header_detail_and_trailer(tmp_path: Path) -> No
     assert parsed[2]["declared_detail_count_raw"] == "00000000001"
 
 
+def test_numbered_lines_preserve_utf8_fixed_width_fields(tmp_path: Path) -> None:
+    name = "COTAHIST_D01092026.TXT"
+    detail = record("01")
+    detail = detail[:27] + "FROTA OCEÂNI" + detail[39:]
+    archive_path = tmp_path / "source.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(name, ("\r\n".join([record("00"), detail, record("99")]) + "\r\n").encode())
+    output = tmp_path / "lines.jsonl"
+
+    assert _write_numbered_lines(archive_path, name, output) == 3
+
+    detail_line = json.loads(output.read_text().splitlines()[1])
+    assert detail_line["raw_line"] == detail
+    assert detail_line["ticker_raw"] == "AÇÃO3       "
+    assert detail_line["issuer_name_raw"] == "FROTA OCEÂNI"
+
+
 def test_merge_includes_lossless_source_fields() -> None:
     """Persist every parsed field with the source record's S3 identity."""
     statements: list[str] = []

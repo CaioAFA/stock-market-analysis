@@ -126,6 +126,14 @@ def raw_key(name: str) -> str:
     return f"raw/b3/cotahist/granularity=annual/year={period.year}/{name}"
 
 
+def decode_source_record(record: bytes) -> str:
+    """Decode one line-ending-free COTAHIST record without shifting fields."""
+    try:
+        return record.decode("utf-8")
+    except UnicodeDecodeError:
+        return record.decode("latin-1")
+
+
 def parse_source_fields(record: str) -> dict[str, str | None]:
     """Return lossless fixed-width fields for one validated COTAHIST record.
 

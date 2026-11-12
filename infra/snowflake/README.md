@@ -35,7 +35,7 @@ or upgrade the account for this portfolio project.
    The runner executes [`bootstrap.sql`](bootstrap.sql) and
    [`bronze.sql`](bronze.sql) as `ACCOUNTADMIN`.
    This creates `B3_MARKET_WH` as an X-Small standard warehouse, initially
-   suspended, with a 60-second auto-suspend and a 5-credit monthly resource
+   suspended, with a 60-second auto-suspend and a 300-credit monthly resource
    monitor. It also creates the bronze tables and `B3_MARKET_INGEST_ROLE`.
    The monitor notifies at 50%, suspends at 80%, and immediately suspends at
    90% of quota.

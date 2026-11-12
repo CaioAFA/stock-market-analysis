@@ -1,4 +1,0 @@
-dev:
-    mode: standalone
-project:
-    name: b3-market-airflow

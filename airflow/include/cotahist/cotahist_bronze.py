@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from include.common.connections import connect_snowflake
-from include.common.cotahist import COTAHIST_LINE_FIELD_NAMES, parse_source_fields
+from include.common.cotahist import (
+    COTAHIST_LINE_FIELD_NAMES,
+    decode_source_record,
+    parse_source_fields,
+)
 from include.cotahist.cotahist_raw import SourceError, validate_archive
 from include.cotahist.cotahist_s3 import download_raw, read_manifest
 
@@ -37,7 +41,7 @@ def _write_numbered_lines(zip_path: Path, member_name: str, destination: Path) -
     with zipfile.ZipFile(zip_path) as archive, archive.open(member_name) as source:
         with destination.open("w", encoding="utf-8", newline="\n") as output:
             for count, raw in enumerate(source, 1):
-                line = raw.removesuffix(b"\n").removesuffix(b"\r").decode("latin-1")
+                line = decode_source_record(raw.removesuffix(b"\n").removesuffix(b"\r"))
                 output.write(
                     json.dumps(
                         {
@@ -169,7 +173,7 @@ def _source_lines(zip_path: Path, member_name: str) -> Iterator[tuple[int, str, 
     """Yield ordered source lines as bronze comparison rows."""
     with zipfile.ZipFile(zip_path) as archive, archive.open(member_name) as source:
         for number, raw in enumerate(source, 1):
-            line = raw.removesuffix(b"\n").removesuffix(b"\r").decode("latin-1")
+            line = decode_source_record(raw.removesuffix(b"\n").removesuffix(b"\r"))
             yield number, line[:2], line
 
 

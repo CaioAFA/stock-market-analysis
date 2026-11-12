@@ -40,9 +40,9 @@ def record(kind: str, year: int, day: str = "20260901", ticker: str = "ITUB4", c
     return "".join(chars)
 
 
-def make_zip(path: Path, lines: list[str]) -> None:
+def make_zip(path: Path, lines: list[str], member_name: str | None = None) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(path.stem + ".TXT", "\r\n".join(lines) + "\r\n")
+        archive.writestr(member_name or path.stem + ".TXT", "\r\n".join(lines) + "\r\n")
 
 
 def check(path: Path) -> dict:
@@ -59,9 +59,16 @@ def test_download_stages_bytes_without_returning_them(tmp_path: Path, monkeypatc
     assert "ZIP bytes" not in str(result)
 
 
-def test_daily_manifest_counts_every_line(tmp_path: Path) -> None:
+@pytest.mark.parametrize("trailer_count", [1, 3])
+def test_daily_manifest_accepts_detail_or_total_trailer_count(
+    tmp_path: Path, trailer_count: int
+) -> None:
     path = tmp_path / daily_B3_archive_name(date(2026, 9, 1))
-    lines = [record("00", 2026), record("01", 2026), record("99", 2026, count=1)]
+    lines = [
+        record("00", 2026),
+        record("01", 2026),
+        record("99", 2026, count=trailer_count),
+    ]
     make_zip(path, lines)
     manifest = check(path)
     assert manifest["line_count"] == 3
@@ -70,6 +77,43 @@ def test_daily_manifest_counts_every_line(tmp_path: Path) -> None:
     assert manifest["validation_status"] == "passed"
     assert manifest["quality_findings"]["selected_cash_count"] == 1
     assert "BOVA11" in manifest["quality_findings"]["missing_selected_tickers"]
+
+
+def test_daily_manifest_accepts_iso_date_member_name(tmp_path: Path) -> None:
+    path = tmp_path / daily_B3_archive_name(date(2025, 12, 30))
+    lines = [
+        record("00", 2025, day="20251230"),
+        record("01", 2025, day="20251230"),
+        record("99", 2025, day="20251230", count=1),
+    ]
+    make_zip(path, lines, member_name="COTAHIST_D20251230.TXT")
+
+    assert check(path)["member_name"] == "COTAHIST_D20251230.TXT"
+
+
+def test_daily_manifest_accepts_utf8_fixed_width_text(tmp_path: Path) -> None:
+    path = tmp_path / daily_B3_archive_name(date(2026, 9, 1))
+    detail = record("01", 2026)
+    detail = detail[:27] + "FROTA OCEÂNI" + detail[39:]
+    lines = [record("00", 2026), detail, record("99", 2026, count=1)]
+    make_zip(path, lines)
+
+    assert len(detail) == 245
+    assert len(detail.encode()) == 246
+    assert check(path)["detail_count"] == 1
+
+
+def test_daily_manifest_rejects_iso_date_member_name_for_other_day(tmp_path: Path) -> None:
+    path = tmp_path / daily_B3_archive_name(date(2025, 12, 30))
+    lines = [
+        record("00", 2025, day="20251230"),
+        record("01", 2025, day="20251230"),
+        record("99", 2025, day="20251230", count=1),
+    ]
+    make_zip(path, lines, member_name="COTAHIST_D20251231.TXT")
+
+    with pytest.raises(SourceError, match="archive/member name mismatch"):
+        check(path)
 
 
 def test_annual_accepts_repeated_and_unselected_tickers(tmp_path: Path) -> None:
