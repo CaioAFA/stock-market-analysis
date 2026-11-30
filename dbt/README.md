@@ -9,11 +9,11 @@ fixed-width parsing semantics without deduplicating overlapping source files.
 To get started:
 1. Set up the `b3_market` profile in `~/.dbt/profiles.yml`. Its target should
    build to `B3_MARKET.SILVER`, with a role that can select from
-   `B3_MARKET.BRONZE` and create tables in both `B3_MARKET.BRONZE` and
-   `B3_MARKET.SILVER`.
+   `B3_MARKET.BRONZE` and create tables in `B3_MARKET.SILVER` and
+   `B3_MARKET.GOLD`.
 2. Run `dbt build`. This loads the canonical peer-group seed in BRONZE, then
-   materializes the SILVER peer-group mapping, `fct_cotahist_daily_bar`, and
-   `dim_asset`.
+   materializes the SILVER peer-group mapping, parsed facts, dimensions, and
+   Gold technical indicators.
 
 `fct_cotahist_daily_bar` is incremental at the retained source-line grain.
 Normal builds read bronze lines
@@ -33,3 +33,26 @@ same peer group. Instruments outside the curated 20-equity universe and
 `BOVA11` (including their fractional forms) have a null `peer_group`.
 
 The `B3_MARKET.BRONZE.COTAHIST_LINE` source must exist before building models.
+
+## Technical indicators
+
+`fct_price_technical_indicator` exposes close-price EMA-9, EMA-21, WMA-50,
+and WMA-200 directly from `fct_cotahist_daily_bar`. Values are null until their
+full window is available. EMA uses a full-window SMA seed and the standard
+alpha of `2 / (period + 1)`. Silver retains raw source-line duplicates, while
+this mart selects the most recently loaded line for each ticker and trade date.
+
+Run a full refresh when initially creating the indicator mart, so it retains
+every available daily bar from each ticker's first source date. Later
+incremental runs recalculate and replace only each ticker's trailing 200
+output bars; older rows remain in the target. Its EMA inputs include more than
+five periods of context, so run a full refresh after source corrections older
+than that trailing scope. All indicators use unadjusted COTAHIST close prices,
+so corporate actions can create discontinuities.
+
+Run the focused build, data tests, and macro-level SQL unit tests with:
+
+```bash
+dbt build --select fct_price_technical_indicator --full-refresh
+dbt test --select fct_price_technical_indicator tag:technical_indicators
+```

@@ -1,0 +1,34 @@
+version: 2
+
+models:
+  - name: fct_price_technical_indicator
+    config:
+      schema: GOLD
+
+    description: >
+      Daily close-price moving averages. Prices are unadjusted COTAHIST close
+      prices, so corporate actions can create discontinuities in the indicators.
+      Where Silver retains duplicate source lines for a ticker and trade date,
+      this model selects the most recently loaded line deterministically.
+
+    columns:
+      - name: ticker
+        data_tests:
+          - not_null
+      - name: trade_date
+        data_tests:
+          - not_null
+      - name: close_price
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: ema_9_close
+        description: Null until the ticker has nine daily bars.
+      - name: ema_21_close
+        description: Null until the ticker has 21 daily bars.
+      - name: wma_50_close
+        description: Null until the ticker has 50 daily bars.
+      - name: wma_200_close
+        description: Null until the ticker has 200 daily bars.

@@ -16,4 +16,3 @@ select
     concat(ticker, 'F') as ticker,
     peer_group
 from bronze_asset_peer_group
-;

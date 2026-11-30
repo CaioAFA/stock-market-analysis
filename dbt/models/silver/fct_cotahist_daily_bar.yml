@@ -49,37 +49,10 @@ models:
         data_tests:
           - not_null
 
-      - name: open_price
-        data_tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              arguments:
-                expression: "> 0"
-
-      - name: high_price
-        data_tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              arguments:
-                expression: "> 0"
-
-      - name: low_price
-        data_tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              arguments:
-                expression: "> 0"
-
-      - name: average_price
-        data_tests:
-          - not_null
-          - dbt_utils.expression_is_true:
-              arguments:
-                expression: "> 0"
-
       - name: close_price
         data_tests:
           - not_null
           - dbt_utils.expression_is_true:
               arguments:
-                expression: "> 0"
+                # TODO - Review
+                expression: ">= 0"

@@ -9,4 +9,7 @@ infra/cloudformation/aws.env.local
 # Generated local Metabase credentials.
 .env
 
+# Local Superset credentials and metadata configuration.
+superset/.env
+
 logs/

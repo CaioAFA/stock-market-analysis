@@ -59,4 +59,3 @@ from ranked_assets
 left join asset_peer_groups
     on ranked_assets.ticker = asset_peer_groups.ticker
 where ranked_assets.latest_record_rank = 1
-;

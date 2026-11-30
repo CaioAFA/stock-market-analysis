@@ -2,7 +2,8 @@
     config(
         materialized='incremental',
         incremental_strategy='merge',
-        unique_key='source_line_key'
+        unique_key='source_line_key',
+        on_schema_change='sync_all_columns'
     )
 }}
 
@@ -114,4 +115,4 @@ select
     distribution_number,
     loaded_at_utc
 from parsed
-;
+

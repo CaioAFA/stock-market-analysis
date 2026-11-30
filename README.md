@@ -111,6 +111,12 @@ completed, both containers reported healthy, and Metabase's `/api/health`
 returned `{"status":"ok"}`. Airflow's `/api/v2/monitor/health` reported a
 healthy metadata database, scheduler, triggerer, and DAG processor.
 
+### Local Superset
+
+[`superset/README.md`](superset/README.md) documents a separate local Apache
+Superset environment for exploring Gold technical indicators in Snowflake.
+It keeps Superset and Snowflake credentials in ignored local configuration.
+
 ## Data and cost boundaries
 
 B3 COTAHIST prices are unadjusted for corporate actions. Returns, volatility,
