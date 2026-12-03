@@ -75,8 +75,9 @@ the role to that user. The role is deliberately limited to read access in Gold.
    and table `FCT_PRICE_TECHNICAL_INDICATOR`.
 
 Use `trade_date` as the temporal column. Build a time-series line chart with
-`close_price`, `ema_9_close`, `ema_21_close`, `wma_50_close`, and
-`wma_200_close`, filtered by `ticker`. Keep null indicator values as gaps.
+`high_price`, `low_price`, `close_price`, `ema_9_close`, `ema_21_close`,
+`wma_50_close`, and `wma_200_close`, filtered by `ticker`. Keep null indicator
+values as gaps.
 
 ## References
 

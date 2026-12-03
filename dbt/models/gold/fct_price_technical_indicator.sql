@@ -10,6 +10,9 @@ with recursive source_price_bars as (
     select
         ticker,
         trade_date,
+        high_price,
+        low_price,
+        open_price,
         close_price
     from {{ ref('fct_cotahist_daily_bar') }}
     -- Get only the most recent record for each ticker and trade_date in case of duplicates
@@ -62,6 +65,9 @@ calculated_indicators as (
     select
         ordered_price_bars.ticker,
         ordered_price_bars.trade_date,
+        ordered_price_bars.high_price,
+        ordered_price_bars.low_price,
+        ordered_price_bars.open_price,
         ordered_price_bars.close_price,
         ema_9.ema_9_close,
         ema_21.ema_21_close,
@@ -82,6 +88,9 @@ calculated_indicators as (
 select
     ticker,
     trade_date,
+    high_price,
+    low_price,
+    open_price,
     close_price,
     ema_9_close,
     ema_21_close,

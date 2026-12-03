@@ -13,3 +13,5 @@ infra/cloudformation/aws.env.local
 superset/.env
 
 logs/
+
+__pycache__

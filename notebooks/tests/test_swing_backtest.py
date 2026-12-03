@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+import math
+
+import pandas as pd
+import pytest
+
+from swing_backtest import (
+    BacktestConfig,
+    CommissionModel,
+    Ema921CrossoverStrategy,
+    Ema921CrossoverWithWmaRegimeStrategy,
+    MeanReversionToEma21Strategy,
+    PercentStopLoss,
+    ProfitTarget,
+    Strategy,
+    TimeLimit,
+    TrailingStop,
+    TrendAlignmentStrategy,
+    TrendPullbackToEma21Strategy,
+    Wma50200CrossoverStrategy,
+)
+from swing_backtest.data import normalize_market_data
+
+
+class ScriptedStrategy(Strategy):
+    """A deterministic strategy used to isolate order-execution behavior."""
+
+    name = "Scripted"
+
+    def __init__(self, entry_indices: set[int], exit_indices: set[int], **kwargs: object) -> None:
+        super().__init__(**kwargs)
+        self.entry_indices = entry_indices
+        self.exit_indices = exit_indices
+
+
+    def entry_signal(self, history: pd.DataFrame, index: int) -> bool:
+        return index in self.entry_indices
+
+
+    def indicator_exit_signal(self, history: pd.DataFrame, index: int) -> bool:
+        return index in self.exit_indices
+
+
+def bars(*rows: dict[str, float | str]) -> pd.DataFrame:
+    """Build compact valid market data, allowing individual values to be overridden."""
+
+    base_rows = []
+    for index, row in enumerate(rows):
+        close = float(row.get("close_price", 100.0))
+        base_row = {
+            "ticker": "TEST3",
+            "trade_date": f"2026-01-{index + 1:02d}",
+            "open_price": close,
+            "close_price": close,
+            "ema_9_close": 100.0,
+            "ema_21_close": 100.0,
+            "wma_50_close": 100.0,
+            "wma_200_close": 100.0,
+        }
+        base_row.update(row)
+        base_row.setdefault("high_price", max(float(base_row["open_price"]), float(base_row["close_price"])) + 1)
+        base_row.setdefault("low_price", min(float(base_row["open_price"]), float(base_row["close_price"])) - 1)
+        base_rows.append(base_row)
+    return pd.DataFrame(base_rows)
+
+
+def config(initial_capital: float = 1_000.0, allocation_fraction: float = 1.0, rate: float = 0.0, fixed: float = 0.0) -> BacktestConfig:
+    """Build a concise account configuration for simulation tests."""
+
+    return BacktestConfig(initial_capital, allocation_fraction, CommissionModel(rate, fixed))
+
+
+def scripted(entry_indices: set[int], exit_indices: set[int], exit_rules: tuple[object, ...] = ()) -> ScriptedStrategy:
+    """Build a scripted strategy with a sufficiently distant fixed stop."""
+
+    return ScriptedStrategy(entry_indices, exit_indices, stop_loss=PercentStopLoss(0.5), exit_rules=exit_rules)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda frame: frame.drop(columns=["close_price"]), "missing required columns"),
+        (lambda frame: frame.assign(open_price=0), "non-positive OHLC"),
+        (lambda frame: pd.concat([frame, frame.iloc[[0]]], ignore_index=True), "sorted by trade_date"),
+        (lambda frame: frame.iloc[::-1].reset_index(drop=True), "sorted by trade_date"),
+        (lambda frame: frame.assign(ticker=["TEST3", "OTHER3"]), "exactly one ticker"),
+    ],
+)
+def test_market_data_validation_rejects_invalid_input(mutate: object, message: str) -> None:
+    frame = bars({}, {})
+    with pytest.raises(ValueError, match=message):
+        normalize_market_data(mutate(frame))  # type: ignore[operator]
+
+
+def test_market_data_validation_rejects_duplicate_dates_and_nonleading_indicator_nulls() -> None:
+    duplicate = bars({}, {})
+    duplicate.loc[1, "trade_date"] = duplicate.loc[0, "trade_date"]
+    with pytest.raises(ValueError, match="duplicate"):
+        normalize_market_data(duplicate)
+
+    warmup_gap = bars({}, {}, {})
+    warmup_gap.loc[0, "ema_9_close"] = math.nan
+    warmup_gap.loc[2, "ema_9_close"] = math.nan
+    with pytest.raises(ValueError, match="non-leading null"):
+        normalize_market_data(warmup_gap)
+
+
+def test_strategy_entry_and_indicator_exit_conditions() -> None:
+    crossover = bars(
+        {"ema_9_close": 9, "ema_21_close": 10},
+        {"ema_9_close": 11, "ema_21_close": 10, "wma_50_close": 12, "wma_200_close": 10},
+        {"ema_9_close": 9, "ema_21_close": 10, "wma_50_close": 9, "wma_200_close": 10},
+    )
+    rules = (PercentStopLoss(0.1), ())
+    ema = Ema921CrossoverStrategy(*rules)
+    filtered = Ema921CrossoverWithWmaRegimeStrategy(*rules)
+    assert ema.entry_signal(crossover, 1)
+    assert ema.indicator_exit_signal(crossover, 2)
+    assert filtered.entry_signal(crossover, 1)
+    assert filtered.indicator_exit_signal(crossover, 2)
+
+    wma = Wma50200CrossoverStrategy(*rules)
+    assert wma.entry_signal(bars({"wma_50_close": 9, "wma_200_close": 10}, {"wma_50_close": 11, "wma_200_close": 10}), 1)
+    assert wma.indicator_exit_signal(bars({"wma_50_close": 11, "wma_200_close": 10}, {"wma_50_close": 9, "wma_200_close": 10}), 1)
+
+    aligned = TrendAlignmentStrategy(*rules)
+    alignment_history = bars(
+        {"close_price": 9, "ema_9_close": 8, "ema_21_close": 10, "wma_50_close": 7, "wma_200_close": 6},
+        {"close_price": 14, "ema_9_close": 13, "ema_21_close": 12, "wma_50_close": 11, "wma_200_close": 10},
+    )
+    assert aligned.entry_signal(alignment_history, 1)
+    assert aligned.indicator_exit_signal(bars({"close_price": 9, "ema_21_close": 10}, {}), 0)
+
+    pullback = TrendPullbackToEma21Strategy(*rules)
+    pullback_history = bars(
+        {"close_price": 9, "ema_21_close": 10, "wma_50_close": 10, "wma_200_close": 9},
+        {"close_price": 11, "ema_21_close": 10, "wma_50_close": 11, "wma_200_close": 9},
+    )
+    assert pullback.entry_signal(pullback_history, 1)
+    assert pullback.indicator_exit_signal(bars({"close_price": 9, "wma_50_close": 10, "wma_200_close": 9}, {}), 0)
+
+    reversion = MeanReversionToEma21Strategy(*rules)
+    reversion_history = bars(
+        {"close_price": 9, "ema_9_close": 10, "ema_21_close": 12, "wma_50_close": 11, "wma_200_close": 10},
+        {"close_price": 11, "ema_9_close": 10, "ema_21_close": 12, "wma_50_close": 11, "wma_200_close": 10},
+    )
+    assert reversion.entry_signal(reversion_history, 1)
+    assert reversion.indicator_exit_signal(bars({"close_price": 12, "ema_21_close": 12, "wma_50_close": 10}, {}), 0)
+
+
+def test_signal_orders_fill_at_the_following_open() -> None:
+    result = scripted({1}, {2}).backtest(bars({}, {}, {"open_price": 102}, {"open_price": 97}), config())
+    trade = result.trades[0]
+    assert (trade.entry_index, trade.entry_price, trade.exit_index, trade.exit_price) == (2, 102, 3, 97)
+    assert trade.exit_reason == "indicator exit"
+
+
+def test_stop_target_gaps_and_collision_use_documented_prices() -> None:
+    target = scripted({0}, set(), (ProfitTarget(0.1),)).backtest(
+        bars(
+            {},
+            {"open_price": 100, "high_price": 101, "low_price": 99, "close_price": 100},
+            {"open_price": 115, "high_price": 116, "low_price": 114, "close_price": 115},
+        ),
+        config(),
+    )
+    assert target.trades[0].exit_price == 115
+
+    stop = scripted({0}, set()).backtest(
+        bars(
+            {},
+            {"open_price": 100, "high_price": 101, "low_price": 99, "close_price": 100},
+            {"open_price": 45, "high_price": 46, "low_price": 44, "close_price": 45},
+        ),
+        config(),
+    )
+    assert stop.trades[0].exit_price == 45
+
+    collision = scripted({0}, set(), (ProfitTarget(0.1),)).backtest(
+        bars(
+            {},
+            {"open_price": 100, "high_price": 101, "low_price": 99, "close_price": 100},
+            {"open_price": 100, "high_price": 115, "low_price": 45, "close_price": 100},
+        ),
+        config(),
+    )
+    assert collision.trades[0].exit_reason == "stop loss"
+    assert collision.trades[0].exit_price == 50
+
+
+def test_trailing_stop_uses_prior_completed_bar_high() -> None:
+    result = scripted({0}, set(), (TrailingStop(0.1),)).backtest(
+        bars(
+            {},
+            {"open_price": 100, "high_price": 120, "low_price": 95, "close_price": 110},
+            {"open_price": 108, "high_price": 109, "low_price": 107, "close_price": 108},
+        ),
+        config(),
+    )
+    trade = result.trades[0]
+    assert trade.exit_index == 2
+    assert trade.exit_price == 108
+    assert trade.exit_reason == "trailing stop"
+
+
+def test_time_limit_and_same_session_exit_do_not_overlap_positions() -> None:
+    result = scripted({0, 2}, set(), (TimeLimit(1),)).backtest(bars({}, {}, {}, {}, {}), config())
+    assert len(result.trades) == 1
+    assert result.trades[0].exit_reason == "time limit"
+    assert (result.trades[0].entry_index, result.trades[0].exit_index) == (1, 2)
+
+
+def test_sizing_compounding_commissions_and_open_trade_exclusion() -> None:
+    result = scripted({0, 3}, {1}).backtest(
+        bars(
+            {},
+            {"open_price": 100},
+            {"open_price": 110},
+            {"open_price": 100},
+            {"open_price": 120},
+        ),
+        config(initial_capital=1_000, allocation_fraction=0.5, rate=0.01, fixed=1),
+    )
+    first, open_trade = result.trades
+    assert first.shares == 4
+    assert first.net_pnl == pytest.approx(29.6)
+    assert result.realized_ending_capital == pytest.approx(1_029.6)
+    assert open_trade.is_closed is False
+    assert open_trade.net_return_pct is None
+    assert open_trade.holding_sessions is None
+    assert open_trade.is_profitable is None
+    assert result.win_count == 1
+    assert result.loss_count == 0
+    assert result.win_rate == 1
+    assert result.realized_return_pct == pytest.approx(2.96)
+
+
+def test_whole_share_sizing_uses_realized_capital_after_a_closed_trade() -> None:
+    result = scripted({0, 3}, {1, 4}).backtest(
+        bars(
+            {},
+            {"open_price": 100},
+            {"open_price": 110},
+            {},
+            {"open_price": 125.5},
+            {"open_price": 125.5},
+        ),
+        config(initial_capital=1_000, allocation_fraction=0.5, rate=0.01, fixed=1),
+    )
+    assert [trade.shares for trade in result.closed_trades] == [4, 4]
+
+
+def test_plot_returns_figure_for_closed_and_active_positions() -> None:
+    plotly = pytest.importorskip("plotly.graph_objects")
+    closed = scripted({0}, {1}).backtest(bars({}, {}, {}), config()).trades[0]
+    active = scripted({0}, set()).backtest(bars({}, {}, {}), config()).trades[0]
+    assert isinstance(closed.plot(), plotly.Figure)
+    assert isinstance(active.plot(), plotly.Figure)
+
+
+def test_plot_includes_requested_context_before_entry_and_after_exit() -> None:
+    pytest.importorskip("plotly.graph_objects")
+    trade = scripted({1}, {2}).backtest(bars({}, {}, {}, {}, {}), config()).trades[0]
+
+    figure = trade.plot(context_bars=1)
+
+    assert len(figure.data[0].x) == 4
+    with pytest.raises(ValueError, match="non-negative integer"):
+        trade.plot(context_bars=-1)

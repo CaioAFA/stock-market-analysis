@@ -36,11 +36,13 @@ The `B3_MARKET.BRONZE.COTAHIST_LINE` source must exist before building models.
 
 ## Technical indicators
 
-`fct_price_technical_indicator` exposes close-price EMA-9, EMA-21, WMA-50,
-and WMA-200 directly from `fct_cotahist_daily_bar`. Values are null until their
-full window is available. EMA uses a full-window SMA seed and the standard
-alpha of `2 / (period + 1)`. Silver retains raw source-line duplicates, while
-this mart selects the most recently loaded line for each ticker and trade date.
+`fct_price_technical_indicator` exposes daily high, low, and close prices plus
+close-price EMA-9, EMA-21, WMA-50, and WMA-200 directly from
+`fct_cotahist_daily_bar`. The high and low support range-, breakout-, and
+stop-based analysis; moving-average values are null until their full window is
+available. EMA uses a full-window SMA seed and the standard alpha of
+`2 / (period + 1)`. Silver retains raw source-line duplicates, while this mart
+selects the most recently loaded line for each ticker and trade date.
 
 Run a full refresh when initially creating the indicator mart, so it retains
 every available daily bar from each ticker's first source date. Later

@@ -6,8 +6,9 @@ models:
       schema: GOLD
 
     description: >
-      Daily close-price moving averages. Prices are unadjusted COTAHIST close
-      prices, so corporate actions can create discontinuities in the indicators.
+      Daily high, low, and close prices with close-price moving averages. Prices
+      are unadjusted COTAHIST prices, so corporate actions can create
+      discontinuities in the indicators.
       Where Silver retains duplicate source lines for a ticker and trade date,
       this model selects the most recently loaded line deterministically.
 
@@ -18,7 +19,21 @@ models:
       - name: trade_date
         data_tests:
           - not_null
+      - name: high_price
+        description: Highest traded price for the ticker on the trading date.
+        data_tests:
+          - not_null
+      - name: low_price
+        description: Lowest traded price for the ticker on the trading date.
+        data_tests:
+          - not_null
       - name: close_price
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: ">= 0"
+      - name: open_price
         data_tests:
           - not_null
           - dbt_utils.expression_is_true:
