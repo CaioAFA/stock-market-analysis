@@ -15,8 +15,9 @@ or upgrade the account for this portfolio project.
    sign in to Snowsight, and record the actual Snowflake region and trial dates.
 2. [Install Snowflake CLI](https://docs.snowflake.com/en/developer-guide/snowflake-cli/installation/installation)
    and [configure a named connection](https://docs.snowflake.com/en/developer-guide/snowflake-cli/connecting/configure-connections)
-   for this account. Keep credentials in Snowflake CLI's user configuration or
-   environment, outside this repository. Use an account administrator user.
+   for this account (take a look at ~/.snowflake/config.toml if it was previously configured). Also, get the account info on Snowflake image
+   icon -> Connect a tool to Snowflake -> Config file. Keep credentials in Snowflake
+   CLI's user configuration or environment, outside this repository. Use an account administrator user.
    For example, call the connection `b3-market-trial`. Set its `account` to
    the organization-account identifier shown by Snowflake's connection setup,
    or use the exact account locator with required region and cloud segments.
@@ -56,9 +57,6 @@ run this one-time migration as `ACCOUNTADMIN`, rerun `bronze.sql` to create the
 new tables, then reload the archives through the Airflow backfill DAG:
 
 ```bash
-snow sql --connection b3-market-trial \
-  --filename infra/snowflake/migrate_cotahist_bronze_without_hashes.sql \
-  --local-only --enable-templating NONE
 snow sql --connection b3-market-trial \
   --filename infra/snowflake/bronze.sql \
   --local-only --enable-templating NONE

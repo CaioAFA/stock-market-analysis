@@ -62,6 +62,9 @@ class SimulatedTrade:
     shares: int
     entry_commission: float
     stop_loss_price: float
+    stop_reference_name: str
+    stop_reference_price: float
+    stop_buffer_fraction: float
     profit_target_price: float | None
     trailing_stop_fraction: float | None
     exit_signal_index: int | None = None

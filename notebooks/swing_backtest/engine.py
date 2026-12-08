@@ -10,7 +10,7 @@ import pandas as pd
 
 from .data import normalize_market_data
 from .models import BacktestConfig, BacktestResult, SimulatedTrade
-from .rules import ProfitTarget, TimeLimit, TrailingStop
+from .rules import ProfitTarget, RiskRewardTarget, TimeLimit, TrailingStop
 
 if TYPE_CHECKING:
     from .strategies import Strategy
@@ -95,19 +95,24 @@ def run_backtest(
 
 def _resolve_exit_rules(
     strategy: "Strategy",
-) -> tuple[ProfitTarget | None, TrailingStop | None, TimeLimit | None]:
+) -> tuple[ProfitTarget | RiskRewardTarget | None, TrailingStop | None, TimeLimit | None]:
     """Return one configured instance of each supported optional exit rule."""
 
-    profit_targets = [rule for rule in strategy.exit_rules if isinstance(rule, ProfitTarget)]
+    target_rules = [
+        rule for rule in strategy.exit_rules if isinstance(rule, (ProfitTarget, RiskRewardTarget))
+    ]
     trailing_stops = [rule for rule in strategy.exit_rules if isinstance(rule, TrailingStop)]
     time_limits = [rule for rule in strategy.exit_rules if isinstance(rule, TimeLimit)]
-    if len(profit_targets) > 1 or len(trailing_stops) > 1 or len(time_limits) > 1:
+    if len(target_rules) > 1 or len(trailing_stops) > 1 or len(time_limits) > 1:
         raise ValueError("A strategy can contain at most one profit target, trailing stop, and time limit.")
-    if any(type(rule) not in (ProfitTarget, TrailingStop, TimeLimit) for rule in strategy.exit_rules):
+    if any(
+        type(rule) not in (ProfitTarget, RiskRewardTarget, TrailingStop, TimeLimit)
+        for rule in strategy.exit_rules
+    ):
         raise TypeError("Unsupported exit rule.")
 
     return (
-        profit_targets[0] if profit_targets else None,
+        target_rules[0] if target_rules else None,
         trailing_stops[0] if trailing_stops else None,
         time_limits[0] if time_limits else None,
     )
@@ -120,12 +125,16 @@ def _open_position(
     entry_index: int,
     realized_capital: float,
     config: BacktestConfig,
-    profit_target: ProfitTarget | None,
+    profit_target: ProfitTarget | RiskRewardTarget | None,
     trailing_stop: TrailingStop | None,
 ) -> SimulatedTrade | None:
     """Create a whole-share position at an entry session's open, when affordable."""
 
     entry_price = float(history.iloc[entry_index]["open_price"])
+    initial_stop = strategy.stop_loss.initial_stop(entry_price, history.iloc[signal_index])
+    if entry_price <= initial_stop.price:
+        return None
+
     budget = realized_capital * config.allocation_fraction
     unit_cost = entry_price * (1 + config.commission.rate_per_side)
     shares = floor((budget - config.commission.fixed_fee_per_side) / unit_cost)
@@ -133,6 +142,12 @@ def _open_position(
         return None
 
     entry_commission = config.commission.charge(shares * entry_price)
+    profit_target_price = None
+    if isinstance(profit_target, ProfitTarget):
+        profit_target_price = profit_target.target_price(entry_price)
+    elif isinstance(profit_target, RiskRewardTarget):
+        profit_target_price = profit_target.target_price(entry_price, initial_stop.price)
+
     return SimulatedTrade(
         strategy_name=strategy.name,
         market_data=history,
@@ -141,8 +156,11 @@ def _open_position(
         entry_price=entry_price,
         shares=shares,
         entry_commission=entry_commission,
-        stop_loss_price=strategy.stop_loss.initial_stop_price(entry_price),
-        profit_target_price=profit_target.target_price(entry_price) if profit_target else None,
+        stop_loss_price=initial_stop.price,
+        stop_reference_name=initial_stop.reference_name,
+        stop_reference_price=initial_stop.reference_price,
+        stop_buffer_fraction=initial_stop.buffer_fraction,
+        profit_target_price=profit_target_price,
         trailing_stop_fraction=trailing_stop.trail_fraction if trailing_stop else None,
     )
 

@@ -11,8 +11,10 @@ from swing_backtest import (
     Ema921CrossoverStrategy,
     Ema921CrossoverWithWmaRegimeStrategy,
     MeanReversionToEma21Strategy,
+    MovingAverageSupportStopLoss,
     PercentStopLoss,
     ProfitTarget,
+    RiskRewardTarget,
     Strategy,
     TimeLimit,
     TrailingStop,
@@ -187,6 +189,91 @@ def test_stop_target_gaps_and_collision_use_documented_prices() -> None:
     )
     assert collision.trades[0].exit_reason == "stop loss"
     assert collision.trades[0].exit_price == 50
+
+
+def test_risk_reward_target_uses_initial_stop_distance() -> None:
+    result = scripted({0}, set(), (RiskRewardTarget(2),)).backtest(
+        bars(
+            {},
+            {"open_price": 100, "high_price": 101, "low_price": 99, "close_price": 100},
+            {"open_price": 200, "high_price": 205, "low_price": 199, "close_price": 200},
+        ),
+        config(),
+    )
+    trade = result.trades[0]
+    assert trade.profit_target_price == 200
+    assert trade.exit_price == 200
+    assert trade.exit_reason == "profit target"
+
+
+def test_moving_average_stop_uses_the_signal_bar_and_calculates_a_two_r_target() -> None:
+    strategy = ScriptedStrategy(
+        {0},
+        set(),
+        stop_loss=MovingAverageSupportStopLoss("ema_21_close", 0.01),
+        exit_rules=(RiskRewardTarget(2),),
+    )
+    result = strategy.backtest(
+        bars(
+            {"ema_21_close": 90},
+            {"open_price": 100},
+            {"open_price": 100, "high_price": 122, "low_price": 99, "close_price": 100},
+        ),
+        config(),
+    )
+
+    trade = result.trades[0]
+    assert trade.stop_loss_price == pytest.approx(89.1)
+    assert trade.stop_reference_name == "EMA 21"
+    assert trade.stop_reference_price == 90
+    assert trade.stop_buffer_fraction == 0.01
+    assert trade.profit_target_price == pytest.approx(121.8)
+    assert trade.exit_price == pytest.approx(121.8)
+
+
+def test_moving_average_stop_skips_an_entry_that_opens_below_its_stop() -> None:
+    strategy = ScriptedStrategy(
+        {0},
+        set(),
+        stop_loss=MovingAverageSupportStopLoss("ema_21_close", 0.01),
+        exit_rules=(),
+    )
+
+    result = strategy.backtest(bars({"ema_21_close": 100}, {"open_price": 98}), config())
+
+    assert result.trades == ()
+
+
+@pytest.mark.parametrize(
+    ("indicator_column", "buffer_fraction", "message"),
+    [
+        ("close_price", 0.01, "indicator_column"),
+        ("ema_21_close", 0, "buffer_fraction"),
+        ("ema_21_close", 1, "buffer_fraction"),
+    ],
+)
+def test_moving_average_stop_rejects_invalid_configuration(
+    indicator_column: str,
+    buffer_fraction: float,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        MovingAverageSupportStopLoss(indicator_column, buffer_fraction)
+
+
+@pytest.mark.parametrize("support_price", [math.nan, 0, -1])
+def test_moving_average_stop_rejects_an_invalid_signal_value(support_price: float) -> None:
+    stop_loss = MovingAverageSupportStopLoss("ema_21_close", 0.01)
+
+    with pytest.raises(ValueError, match="invalid ema_21_close"):
+        stop_loss.initial_stop(100, pd.Series({"ema_21_close": support_price}))
+
+
+def test_moving_average_stop_rejects_a_signal_without_its_support_indicator() -> None:
+    stop_loss = MovingAverageSupportStopLoss("ema_21_close", 0.01)
+
+    with pytest.raises(ValueError, match="missing ema_21_close"):
+        stop_loss.initial_stop(100, pd.Series(dtype=float))
 
 
 def test_trailing_stop_uses_prior_completed_bar_high() -> None:

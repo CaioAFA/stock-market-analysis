@@ -12,6 +12,8 @@ infra/cloudformation/aws.env.local
 # Local Superset credentials and metadata configuration.
 superset/.env
 
+# Generated files
 logs/
+notebooks/outputs/
 
-__pycache__
+*__pycache__
