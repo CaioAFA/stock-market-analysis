@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     import plotly.graph_objects as go
 
 
+TRADING_SESSIONS_PER_YEAR = 252
+
+
 @dataclass(frozen=True)
 class CommissionModel:
     """Percentage and fixed commission charged independently on each side."""
@@ -42,12 +45,22 @@ class BacktestConfig:
     initial_capital: float
     allocation_fraction: float
     commission: CommissionModel
+    idle_cash_annual_rate: float = 0.0
 
     def __post_init__(self) -> None:
         if not isfinite(self.initial_capital) or self.initial_capital <= 0:
             raise ValueError("initial_capital must be positive.")
         if not isfinite(self.allocation_fraction) or not 0 < self.allocation_fraction <= 1:
             raise ValueError("allocation_fraction must be greater than 0 and at most 1.")
+        if not isfinite(self.idle_cash_annual_rate) or self.idle_cash_annual_rate < 0:
+            raise ValueError("idle_cash_annual_rate must be finite and non-negative.")
+
+
+    @property
+    def idle_cash_daily_growth_factor(self) -> float:
+        """Return one B3 session's compounded safe-investment growth factor."""
+
+        return (1 + self.idle_cash_annual_rate) ** (1 / TRADING_SESSIONS_PER_YEAR)
 
 
 @dataclass(frozen=True)

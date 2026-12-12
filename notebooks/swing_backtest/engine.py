@@ -24,6 +24,7 @@ def run_backtest(
     history = normalize_market_data(market_data)
     profit_target, trailing_stop, time_limit = _resolve_exit_rules(strategy)
     realized_capital = config.initial_capital
+    idle_cash_daily_growth_factor = config.idle_cash_daily_growth_factor
     closed_trades: list[SimulatedTrade] = []
     position: SimulatedTrade | None = None
     pending_entry_signal_index: int | None = None
@@ -84,6 +85,9 @@ def run_backtest(
             and strategy.entry_signal(history, index)
         ):
             pending_entry_signal_index = index
+
+        if position is None:
+            realized_capital *= idle_cash_daily_growth_factor
 
     trades = tuple(closed_trades + ([position] if position is not None else []))
     return BacktestResult(

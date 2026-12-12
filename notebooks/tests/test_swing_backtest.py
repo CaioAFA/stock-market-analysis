@@ -67,10 +67,21 @@ def bars(*rows: dict[str, float | str]) -> pd.DataFrame:
     return pd.DataFrame(base_rows)
 
 
-def config(initial_capital: float = 1_000.0, allocation_fraction: float = 1.0, rate: float = 0.0, fixed: float = 0.0) -> BacktestConfig:
+def config(
+    initial_capital: float = 1_000.0,
+    allocation_fraction: float = 1.0,
+    rate: float = 0.0,
+    fixed: float = 0.0,
+    idle_cash_annual_rate: float = 0.0,
+) -> BacktestConfig:
     """Build a concise account configuration for simulation tests."""
 
-    return BacktestConfig(initial_capital, allocation_fraction, CommissionModel(rate, fixed))
+    return BacktestConfig(
+        initial_capital,
+        allocation_fraction,
+        CommissionModel(rate, fixed),
+        idle_cash_annual_rate,
+    )
 
 
 def scripted(entry_indices: set[int], exit_indices: set[int], exit_rules: tuple[object, ...] = ()) -> ScriptedStrategy:
@@ -296,6 +307,32 @@ def test_time_limit_and_same_session_exit_do_not_overlap_positions() -> None:
     assert len(result.trades) == 1
     assert result.trades[0].exit_reason == "time limit"
     assert (result.trades[0].entry_index, result.trades[0].exit_index) == (1, 2)
+
+
+@pytest.mark.parametrize("idle_cash_annual_rate", [math.nan, math.inf, -0.01])
+def test_backtest_config_rejects_invalid_idle_cash_rates(idle_cash_annual_rate: float) -> None:
+    with pytest.raises(ValueError, match="idle_cash_annual_rate"):
+        config(idle_cash_annual_rate=idle_cash_annual_rate)
+
+
+def test_idle_cash_compounds_over_252_flat_sessions() -> None:
+    history = bars(*({} for _ in range(252)))
+    history["trade_date"] = pd.date_range("2026-01-01", periods=252, freq="B")
+
+    result = scripted(set(), set()).backtest(history, config(idle_cash_annual_rate=0.10))
+
+    assert result.realized_ending_capital == pytest.approx(1_100.0)
+
+
+def test_idle_cash_accrues_only_when_the_strategy_finishes_flat() -> None:
+    daily_growth_factor = 1.01
+    annual_rate = daily_growth_factor**252 - 1
+    result = scripted({0}, {1}).backtest(
+        bars({}, {}, {}, {}),
+        config(idle_cash_annual_rate=annual_rate),
+    )
+
+    assert result.realized_ending_capital == pytest.approx(1_000 * daily_growth_factor**3)
 
 
 def test_sizing_compounding_commissions_and_open_trade_exclusion() -> None:
