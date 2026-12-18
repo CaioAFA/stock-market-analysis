@@ -33,8 +33,10 @@ or upgrade the account for this portfolio project.
    bash scripts/bootstrap_snowflake.sh b3-market-trial
    ```
 
-   The runner executes [`bootstrap.sql`](bootstrap.sql) and
-   [`bronze.sql`](bronze.sql) as `ACCOUNTADMIN`.
+   The runner executes [`bootstrap.sql`](bootstrap.sql),
+   [`bronze.sql`](bronze.sql), and
+   [`swing_strategy.sql`](swing_strategy.sql), and
+   [`swing_trade_signal.sql`](swing_trade_signal.sql) as `ACCOUNTADMIN`.
    This creates `B3_MARKET_WH` as an X-Small standard warehouse, initially
    suspended, with a 60-second auto-suspend and a 300-credit monthly resource
    monitor. It also creates the bronze tables and `B3_MARKET_INGEST_ROLE`.
@@ -65,6 +67,52 @@ snow sql --connection b3-market-trial \
 The migration drops both COTAHIST bronze tables and their existing rows before
 recreating them with S3 bucket, key, version identity, exact source text, and
 untrimmed fixed-width fields. Normal bootstrap reruns remain non-destructive.
+
+## Swing strategy selection history
+
+`swing_strategy.sql` creates two Gold tables for `swing_strategy_selection`:
+`SWING_STRATEGY_HISTORY` stores every distinct winning strategy and parameter
+set per ticker, while `SWING_STRATEGY_PROCESSING_WATERMARK` records the most
+recent market date evaluated for each ticker. The DAG preserves historical
+rows and changes `IS_LATEST` only while inserting a new version. A later run
+with the same strategy and canonical parameters only advances the watermark;
+it does not overwrite the history row's profits or processing timestamp.
+
+The strategy column is constrained to the six implemented strategy identifiers.
+The `PARAMETERS` variant stores the canonical parameter object. Snowflake
+standard-table primary keys are informational, so the DAG is the only writer
+and validates its current-row and watermark invariants inside its transaction.
+
+To add these tables to an existing account without rerunning the bootstrap,
+run as `ACCOUNTADMIN`:
+
+```bash
+snow sql --connection b3-market-trial \
+  --filename infra/snowflake/swing_strategy.sql \
+  --local-only --enable-templating NONE
+```
+
+## Swing trade signals
+
+`swing_trade_signal.sql` creates `SWING_TRADE_SIGNAL` for the
+`swing_trade_signal` DAG. A row represents a close-based entry signal, not a
+filled trade: its candidate entry can only be checked at the following trading
+session's open. Each row contains the signal-close price and the initial stop
+calculated from the completed signal bar.
+
+Signals are retained per Airflow run. A retry deletes and replaces only the
+rows with its own `DAG_RUN_ID` within one transaction, preserving outputs from
+earlier runs. The table's primary key is descriptive on Snowflake standard
+tables; the DAG remains the sole writer and validates the selected rows before
+it writes.
+
+To add the table to an existing account, run as `ACCOUNTADMIN`:
+
+```bash
+snow sql --connection b3-market-trial \
+  --filename infra/snowflake/swing_trade_signal.sql \
+  --local-only --enable-templating NONE
+```
 
 ## Local Airflow ingestion account
 
@@ -110,6 +158,55 @@ the `SHOW RESOURCE MONITORS` output; an unrelated pre-existing monitor with
 the same name may have different settings. It does not move data or dbt
 objects from an expired account; those need
 their own recreation or reload steps in later phases.
+
+## dbt access to existing tables
+
+The Airflow dbt DAG currently uses `B3_MARKET_INGEST_ROLE`. Run the following
+as a role authorized to grant privileges, such as `ACCOUNTADMIN`. These grants
+allow dbt to access the existing schemas and create model tables:
+
+```sql
+GRANT USAGE ON SCHEMA B3_MARKET.SILVER TO ROLE B3_MARKET_INGEST_ROLE;
+GRANT CREATE TABLE ON SCHEMA B3_MARKET.SILVER TO ROLE B3_MARKET_INGEST_ROLE;
+GRANT USAGE ON SCHEMA B3_MARKET.GOLD TO ROLE B3_MARKET_INGEST_ROLE;
+GRANT CREATE TABLE ON SCHEMA B3_MARKET.GOLD TO ROLE B3_MARKET_INGEST_ROLE;
+```
+
+If the BRONZE seed already exists and is owned by another role, grant access
+for normal seed reloads:
+
+```sql
+GRANT SELECT, INSERT, TRUNCATE
+  ON TABLE B3_MARKET.BRONZE.ASSET_PEER_GROUP TO ROLE B3_MARKET_INGEST_ROLE;
+```
+
+Existing SILVER and GOLD model tables may be owned by `ACCOUNTADMIN`. dbt
+needs ownership to replace table models and may need it for incremental schema
+changes. Check the current owner and grants before transferring ownership:
+
+```sql
+SHOW GRANTS ON TABLE B3_MARKET.SILVER.ASSET_PEER_GROUP;
+SHOW GRANTS ON TABLE B3_MARKET.SILVER.DIM_ASSET;
+SHOW GRANTS ON TABLE B3_MARKET.SILVER.FCT_COTAHIST_DAILY_BAR;
+SHOW GRANTS ON TABLE B3_MARKET.GOLD.FCT_PRICE_TECHNICAL_INDICATOR;
+```
+
+If the ingestion role is intended to own these existing tables, an authorized
+administrator can transfer them with the commands below. This changes their
+owner; `COPY CURRENT GRANTS` retains existing outbound grants. A full refresh
+of an existing BRONZE seed can also require ownership, but transferring that
+seed is a separate decision.
+
+```sql
+GRANT OWNERSHIP ON TABLE B3_MARKET.SILVER.ASSET_PEER_GROUP
+  TO ROLE B3_MARKET_INGEST_ROLE COPY CURRENT GRANTS;
+GRANT OWNERSHIP ON TABLE B3_MARKET.SILVER.DIM_ASSET
+  TO ROLE B3_MARKET_INGEST_ROLE COPY CURRENT GRANTS;
+GRANT OWNERSHIP ON TABLE B3_MARKET.SILVER.FCT_COTAHIST_DAILY_BAR
+  TO ROLE B3_MARKET_INGEST_ROLE COPY CURRENT GRANTS;
+GRANT OWNERSHIP ON TABLE B3_MARKET.GOLD.FCT_PRICE_TECHNICAL_INDICATOR
+  TO ROLE B3_MARKET_INGEST_ROLE COPY CURRENT GRANTS;
+```
 
 ## Teardown
 

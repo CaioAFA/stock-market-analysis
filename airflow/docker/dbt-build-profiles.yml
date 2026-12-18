@@ -1,0 +1,13 @@
+b3_market:
+  target: image_build
+  outputs:
+    image_build:
+      type: snowflake
+      account: placeholder
+      user: placeholder
+      password: placeholder
+      database: B3_MARKET
+      schema: SILVER
+      warehouse: B3_MARKET_WH
+      role: B3_MARKET_DBT_ROLE
+      threads: 1

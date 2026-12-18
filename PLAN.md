@@ -2,7 +2,7 @@
 
 ## Summary
 
-Build an educational research platform for 20 curated B3 tickers across five peer groups. It will collect one year of daily historical prices and continue with daily end-of-day collection, model them in dbt's medallion layers, compare sector peers, and later measure price movement around sourced news. It will not issue investment recommendations.
+Build an educational research platform for B3 market data. The initial analytics scope covers 20 curated tickers across five peer groups; planned swing-strategy research scans current tickers using a rolling three-year history. The platform collects end-of-day prices, models them in dbt's medallion layers, compares sector peers, and later measures price movement around sourced news. Strategy alerts describe simulated research opportunities, not investment recommendations.
 
 ## Progress Tracking Rules
 
@@ -42,10 +42,10 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 ## Phase 1 — Minimum end-to-end platform
 
 - [x] Use Astro CLI for local Airflow development, with Metabase and its Postgres metadata database in Docker Compose; keep `.env.example`, health checks, and one local startup script. Evidence: Astro CLI 1.43.1 with Runtime `3.3-7` runs standalone; its 2026-09-23 restart installed `pytest==8.4.2`, `astro dev parse --standalone` passed, and `/api/v2/monitor/health` reported healthy metadata database, scheduler, triggerer, and DAG processor. `scripts/start_local.sh` completed on 2026-09-23 after handling already-running Airflow; `docker compose ps` reported healthy Metabase and Postgres containers, and Metabase `/api/health` returned `{"status":"ok"}`. `docker compose config -q` and `bash -n scripts/start_local.sh` passed. After project DAGs were added, Astro's parser and both generated DAG integrity checks passed.
-- [ ] Validate the implemented raw/bronze contract in `infra/snowflake/DATA_CONTRACT.md`: validated immutable S3 ZIPs and manifests → Snowflake bronze file metadata and every original TXT line. Silver and gold tables are deferred.
-- [ ] Validate raw/bronze keys and checks: S3 bucket, key, optional version, and line number for source records; trade date and ticker for later daily bars; UTC fetch/load timestamps; pre-upload archive integrity; complete bronze line counts; and replay idempotency. Record market-data quality findings without filtering bronze.
-- [ ] Validate the implemented Airflow workflows: an idempotent one-year historical backfill, daily end-of-day collection after B3 data publication, pre-upload validation, reconciliation, S3 upload, Snowflake bronze load, and failure alerting. dbt run/test steps are deferred with silver and gold.
-- [ ] Validate the local Astro CLI Airflow pipeline with a complete daily run, bounded one-year backfill, safe reruns, alerts, and a runbook for when the local scheduler or credentials are unavailable. Managed Astro deployment is out of scope by user decision.
+- [x] Validate the implemented raw/bronze contract in `infra/snowflake/DATA_CONTRACT.md`: validated immutable S3 ZIPs and manifests → Snowflake bronze file metadata and every original TXT line. Evidence: user confirmed completion; detailed validation records are not recorded here.
+- [x] Validate raw/bronze keys and checks: S3 bucket, key, optional version, and line number for source records; trade date and ticker for later daily bars; UTC fetch/load timestamps; pre-upload archive integrity; complete bronze line counts; and replay idempotency. Record market-data quality findings without filtering bronze. Evidence: user confirmed completion.
+- [x] Validate the implemented Airflow workflows: an idempotent one-year historical backfill, daily end-of-day collection after B3 data publication, pre-upload validation, reconciliation, S3 upload, Snowflake bronze load, and failure alerting. Evidence: user confirmed completion.
+- [x] Validate the local Airflow pipeline with a complete daily run, bounded one-year backfill, safe reruns, alerts, and a runbook for when the local scheduler or credentials are unavailable. Managed Astro deployment is out of scope. Evidence: user confirmed completion.
 
 ### Session checkpoint — 2026-09-22 to 2026-09-23
 
@@ -62,11 +62,13 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 - Created the `b3_cotahist_daily` workflow in `airflow/dags/b3_cotahist.py` with request preparation, download, pre-upload validation, S3 raw upload, Snowflake bronze load, and reconciliation tasks. Historical processing now uses Airflow's native `backfill create` command against this scheduled DAG; it skips B3 holidays. This supersedes the earlier dedicated mapped backfill DAG.
 - Validation evidence: `astro dev parse --standalone` passed with two generated DAG integrity checks; a DagBag inspection found both DAGs with the expected task order and no import errors. This validates DAG structure only. The raw/bronze contract and Phase 1 pipeline checklist items remain incomplete until data operations and replay checks pass.
 
-### Next work, in order
+### Completed pipeline validation
 
-1. Finish an end-to-end daily run against S3 and Snowflake.
-2. Validate a bounded backfill, identical replay, full bronze line counts/text, market-data findings, and malformed-source rejection. Keep the raw/bronze checkboxes open until live behavior passes.
-3. Run the local scheduler through a publication window and document recovery after missed runs or expired credentials. Managed Astro is out of scope.
+1. [x] Complete an end-to-end daily run against S3 and Snowflake.
+2. [x] Validate a bounded backfill, identical replay, full bronze line counts/text, market-data findings, and malformed-source rejection.
+3. [x] Run the local scheduler through a publication window and document recovery after missed runs or expired credentials. Managed Astro is out of scope.
+
+Evidence for these items: user confirmed completion; detailed run evidence is not recorded here.
 
 ### Session checkpoint — download, validation, and raw upload code (2026-09-23)
 
@@ -92,7 +94,7 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 
 ## Phase 2 — dbt analytics and first dashboards
 
-- [ ] Review the completed COTAHIST silver-model split before starting any other Phase 2 work: confirm `fct_cotahist_daily_bar`, `dim_asset`, the manual peer-group seed, dbt tests, and removal of `SILVER_COTAHIST_DAILY_BAR` meet the intended design.
+- [x] Review the completed COTAHIST silver-model split: confirm `fct_cotahist_daily_bar`, `dim_asset`, the manual peer-group seed, dbt tests, and removal of `SILVER_COTAHIST_DAILY_BAR` meet the intended design. Evidence: user confirmed completion.
 - [ ] Build `dim_sector`, trading-calendar models, and gold marts for returns, rolling volatility, drawdown, volume variation, benchmark-relative performance, and same-sector comparisons.
 - [ ] Publish dbt documentation with source lineage, model descriptions, freshness expectations, tests, and an architecture diagram.
 - [ ] Build Metabase dashboards: market overview, ticker detail, sector comparison, price/volume trends, return ranking, volatility/drawdown, and pipeline-data freshness. Persist Metabase's own metadata in Postgres, not its disposable embedded database.
@@ -107,6 +109,15 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 - [ ] Add GitHub Actions for formatting/linting, unit tests, `dbt parse`, and a Slim CI job using stored production dbt artifacts, `state:modified+`, and `--defer`; deploy workflow regenerates and publishes the manifest only after successful main-branch runs.
 - [ ] Add tests for source parsing, pagination/rate-limit retries, S3 partitioning, replay/idempotency, dbt uniqueness/not-null/accepted-range/relationships tests, and a controlled end-to-end fixture run.
 - [ ] Add observable run metadata: Airflow run IDs, row counts, source response status, dbt invocation artifacts, freshness checks, warehouse-cost monitoring, and a runbook for late data or failed reruns.
+
+## Planned work — Daily swing-strategy research and alerts
+
+- [ ] Extract the notebook's reusable backtest, six strategies, 21 reward/risk settings, ranking, and interactive reporting into testable Airflow application modules. Read the Snowflake gold indicator model instead of a local export; retain the notebook's account and risk assumptions and research reports. Ensure three years of historical data are available.
+- [ ] After successful trading-day ingestion and reconciliation, run the dbt build and tests, verify the expected trading date is present, and backtest each ticker with a current bar over the preceding three years. Skip market closures, prevent overlapping runs, and make date-scoped writes safe to rerun. Record failures, stale data, and run metadata.
+- [ ] Rank strategy and parameter combinations per ticker by realized trading profit plus compounded returns on idle cash, using a configurable fixed annual rate initially set to 10% and deterministic tie-breakers. Persist full results, winning parameters, data date, and assumptions in Snowflake. Validate corporate-action treatment before publishing performance comparisons, as required by the daily data decision above.
+- [ ] Evaluate new entry and exit signals for simulated positions. Open a simulated position on an entry alert and retain its entry strategy and parameters until exit even if the daily winner changes. Persist signal, position, and delivery state to limit duplicates on retries; flag uncertain Telegram deliveries for review. Daily bars cannot provide real-time stop alerts or exact intraday event timing.
+- [ ] Send each opportunity to Telegram with ticker, signal date, strategy, risk and target parameters, and a chart of the last 30 bars showing relevant indicators and levels. Label entry-dependent levels as estimates until the next opening price is known. Include a ChatGPT deep link containing trade details and a prompt requesting an assessment of current market conditions; the chart must be attached separately to ChatGPT by the recipient.
+- [ ] Validate the extracted results against the notebook and test cash compounding, ties, open positions, final-bar signals, market closures, stale data, reruns, strategy changes, exit detection, charts, and Telegram failure and uncertain-delivery handling. Check the Airflow 3 task graph and perform a non-production end-to-end run before enabling the schedule.
 
 ## Phase 4 — News and pattern research
 
@@ -127,11 +138,12 @@ Benchmark: `BOVA11`, using its B3 cash-market (`TPMERC=010`) quotation as the co
 - CI runs only modified dbt models plus affected descendants while deferring unchanged upstream relations.
 - Dashboard totals match gold-mart queries for selected ticker/date/sector fixtures.
 - News-event calculations are reproducible from stored provenance and do not imply trade advice.
+- Swing backtests and alerts satisfy the validation scenarios in the planned work above; results and signals remain reproducible and rerun-safe.
 
 ## Assumptions
 
 - Initial market: Brazilian equities; initial scope: 12–20 tickers.
-- Airflow: Astro CLI standalone mode locally. Scheduled collection runs only while the local process and credentials are available; no managed Astro deployment.
+- Airflow: Docker Compose locally using Airflow 3. Scheduled collection and future strategy workflows run only while the local services and credentials are available; no managed Astro deployment.
 - Dashboard: self-hosted Metabase in Docker.
 - Snowflake: trial only, no post-trial paid runtime.
 - Website delivery: intentionally deferred.

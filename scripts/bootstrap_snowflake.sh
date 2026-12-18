@@ -14,6 +14,8 @@ fi
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 sql_file="${script_dir}/../infra/snowflake/bootstrap.sql"
 bronze_sql_file="${script_dir}/../infra/snowflake/bronze.sql"
+swing_strategy_sql_file="${script_dir}/../infra/snowflake/swing_strategy.sql"
+swing_trade_signal_sql_file="${script_dir}/../infra/snowflake/swing_trade_signal.sql"
 
 snow sql \
   --connection "$1" \
@@ -24,5 +26,17 @@ snow sql \
 snow sql \
   --connection "$1" \
   --filename "$bronze_sql_file" \
+  --local-only \
+  --enable-templating NONE
+
+snow sql \
+  --connection "$1" \
+  --filename "$swing_strategy_sql_file" \
+  --local-only \
+  --enable-templating NONE
+
+snow sql \
+  --connection "$1" \
+  --filename "$swing_trade_signal_sql_file" \
   --local-only \
   --enable-templating NONE

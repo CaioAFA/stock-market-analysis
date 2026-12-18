@@ -35,6 +35,108 @@ Airflow resolves the
 `Snowflake` connection directly from this environment variable; the initializer
 creates the `b3_snowflake_ingest` pool.
 
+## dbt Cosmos DAG
+
+`b3_market_dbt_build` is a manually triggered Cosmos DAG. It renders the dbt
+resource graph as individual model and test tasks and uses the dbt Fusion 2.0.14
+binary packaged in the Airflow image. The Docker build installs locked dbt
+packages and writes `manifest.json`; the DAG reads that artifact during parsing
+instead of running dbt in the scheduler.
+
+The DAG reuses the `Snowflake` Airflow connection and its account, login,
+private key file, and key passphrase used by COTAHIST ingestion. Its dbt
+profile selects `B3_MARKET_INGEST_ROLE`, database `B3_MARKET`, warehouse
+`B3_MARKET_WH`, and target schema `SILVER`.
+
+The dbt role needs `USAGE` on the warehouse and database; `USAGE` and create/
+write privileges in `BRONZE`, `SILVER`, and `GOLD`; and `SELECT` on
+`B3_MARKET.BRONZE.COTAHIST_LINE`. Grant these privileges before triggering the
+DAG. See the [Snowflake guide](../infra/snowflake/README.md#dbt-access-to-existing-tables)
+for the grants and ownership checks for existing tables.
+
+Rebuild after any dbt project, package lock, Cosmos, or dbt Fusion version
+change:
+
+```bash
+docker compose up -d --build
+```
+
+The two macro-only technical-indicator tests have no dbt dependencies, so the
+DAG includes one explicit Cosmos task for each. They are excluded from the
+rendered graph to ensure each test runs once.
+
+## Swing strategy research DAG
+
+`swing_strategy_research` is a manually triggered research workflow. Supply a
+`trade_date` in `YYYY-MM-DD` format in the DAG run configuration. It reads the
+preceding three years of gold indicator data and writes the notebook's ranking
+and interactive trade reports under `/opt/airflow/logs/swing_research/<date>`
+on the persistent Airflow logs volume. It requires pandas and Plotly in the
+Airflow image and Snowflake read access to the gold indicator model.
+
+This preserves the notebook's existing profit ranking, which excludes idle-cash
+returns from the ranking itself. Daily orchestration, cash-inclusive ranking,
+and Telegram trade alerts are future work. COTAHIST prices are unadjusted;
+validate corporate-action handling before publishing performance comparisons.
+The notebooks remain available for investigation.
+
+## Swing strategy selection DAG
+
+`swing_strategy_selection` is the initial two-task version of the daily
+strategy workflow. It is manually triggered after the dbt build. Supply a
+`trade_date` in `YYYY-MM-DD` format in the DAG run configuration.
+
+`get_data` selects every ticker with a Gold indicator bar on that date and
+retrieves its preceding three years of OHLC and indicator data from Snowflake.
+It writes the frame atomically to a run-specific file in the shared Airflow
+logs volume and passes only the file reference, date, and row counts in XCom.
+`calculate_best_strategy` reads that trusted handoff and logs the top strategy
+and reward/risk parameter for each ticker.
+
+The ranking uses realized account profit with the existing 10% annual
+daily-liquidity return applied while the strategy is flat. The notebooks and
+the separate `swing_strategy_research` reporting DAG remain available for
+debugging. This DAG does not schedule itself, persist results, or send alerts.
+Rebuild the Airflow image after pulling this change so task execution has the
+pandas and Plotly dependencies declared in `requirements.txt`.
+
+## Telegram ChatGPT link DAG
+
+`telegram_chatgpt_link` is a manually triggered DAG with one task. It sends a
+sample message containing a visible ChatGPT prompt and an **Analyze** link to
+`https://chatgpt.com/?q=...` in a private Telegram chat. The same HTTPS
+link can be opened on Android, Windows, and Linux; the device decides whether
+to use the ChatGPT app or a browser. The `q` parameter is not a guaranteed
+public API, so the visible prompt is the fallback.
+
+Create a bot with [@BotFather](https://t.me/BotFather), copy its token, then
+open a private chat with the bot and send `/start`. To find the chat ID, send a
+message to the bot and run this locally after setting `TELEGRAM_BOT_TOKEN`:
+
+```bash
+curl -sS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates"
+```
+
+Find the private chat's `message.chat.id` in the response. Set both values in
+the ignored `.env` file:
+
+```dotenv
+TELEGRAM_BOT_TOKEN=replace-with-the-token-from-botfather
+TELEGRAM_CHAT_ID=replace-with-the-private-chat-id
+```
+
+Recreate the Compose services so they receive the new environment values, then
+trigger the DAG from the UI or CLI:
+
+```bash
+docker compose up -d --force-recreate
+docker compose run --rm airflow-cli dags trigger telegram_chatgpt_link
+```
+
+The task has no automatic retries and uses a 15-second API timeout. A timeout
+can leave delivery uncertain, so manually rerunning the DAG may send a
+duplicate message. Do not trigger it until both Telegram values are configured.
+
 ## Start and stop
 
 Build, migrate the metadata database, configure the Airflow administrator, and

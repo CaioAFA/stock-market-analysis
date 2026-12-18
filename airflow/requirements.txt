@@ -4,3 +4,6 @@ apache-airflow-providers-postgres
 boto3>=1.35,<2
 botocore[crt]>=1.35,<2
 snowflake-connector-python>=3.17,<5
+astronomer-cosmos==1.16.0
+pandas>=2.0,<4.0
+plotly>=6.0,<7.0
