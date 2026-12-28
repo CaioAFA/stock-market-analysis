@@ -100,6 +100,68 @@ debugging. This DAG does not schedule itself, persist results, or send alerts.
 Rebuild the Airflow image after pulling this change so task execution has the
 pandas and Plotly dependencies declared in `requirements.txt`.
 
+## Itaú Corretora fractional quote DAG
+
+`itau_fractional_quote` collects the current
+fractional-market price only. It reads current strategy-selection tickers,
+adds the fractional `F` suffix, and validates that Itaú's fractional section
+returns that exact ticker before it stores the displayed price in Snowflake
+Silver. The record includes the source URL and collection time, but no opening,
+daily range, volume, raw HTML, or execution data. A retry atomically replaces
+that run's rows. It does not place trades or track actual fills.
+
+`infra/snowflake/bootstrap.sql` provisions the table and ingestion-role grants.
+The DAG uses the existing Snowflake connection. Its registered timetable
+schedules two runs per B3 equities session, 20 minutes after the regular open
+and closing auction, in the São Paulo time zone. Normally these are 10:20 and
+18:20; during the
+U.S. daylight-saving period the assumed closing run is 17:20. On 2027-02-10,
+Ash Wednesday, the opening run is 13:20. Weekends and checked B3 holidays are
+skipped, catchup is disabled, and scheduling fails closed beyond the checked
+trading calendar ending in 2027. B3 has not yet confirmed the seasonal 2027
+closing schedule; review it against B3's circular when published. The price
+source's freshness is not established. Existing Compose containers must be
+recreated to pick up the plugins mount; restarting them alone does not add it.
+Before enabling the DAG, run from the `airflow` directory:
+
+```bash
+docker compose up -d --no-deps --force-recreate airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer
+```
+
+For deployments using image contents rather than the Compose bind mounts,
+rebuild and redeploy the Airflow image with the plugin included.
+
+## Swing trade Telegram report DAG
+
+`swing_trade_telegram_report` is manually triggered after both
+`swing_trade_signal` and `itau_fractional_quote` have completed. Its optional
+`reference_date` run configuration is an ISO date (`YYYY-MM-DD`); when absent,
+the DAG uses today in the São Paulo time zone. It sends nothing when that
+reference date is not a checked B3 trading day.
+
+The report evaluates the latest completed signal batch for the previous B3
+trading day and uses the latest Itaú quote collected on `reference_date`. It
+joins data only on the exact ticker text stored in Snowflake; it does not add
+or remove a fractional `F` suffix. A nonmatching or missing quote is reported
+as unavailable rather than classified as an entry. The quote timestamp is
+included because a snapshot above the stop does not prove the stop was not
+crossed earlier.
+
+If no completed signal run is recorded for the previous trading day, the DAG
+sends a notice identifying the missing date instead of a trade report. A
+completed run with no candidates still produces the empty report sections.
+
+The DAG sends headers for above-stop candidates, at-or-below-stop candidates,
+and unavailable quotes, followed by a message and chart for each candidate.
+Telegram delivery has no automatic retry because a timeout can leave delivery
+uncertain; manually rerunning can send duplicates. It requires the existing
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` configuration described below.
+
+For a historical report, run `swing_trade_signal` for the relevant previous
+trading date first, then ensure Itaú quote observations exist for the selected
+`reference_date`. Rerunning the signal DAG uses the selections available at
+rerun time and may not reproduce an earlier historical selection.
+
 ## Telegram ChatGPT link DAG
 
 `telegram_chatgpt_link` is a manually triggered DAG with one task. It sends a

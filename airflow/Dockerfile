@@ -34,6 +34,7 @@ RUN cd /opt/airflow/dbt \
 
 COPY --chown=airflow:root airflow/dags /opt/airflow/dags
 COPY --chown=airflow:root airflow/include /opt/airflow/include
+COPY --chown=airflow:root airflow/plugins /opt/airflow/plugins
 COPY --chown=airflow:root --chmod=755 airflow/docker/airflow-init.sh /opt/airflow/docker/airflow-init.sh
 
 ENV PYTHONPATH=/home/airflow/.local/lib/python3.12/site-packages:/opt/airflow

@@ -2,7 +2,12 @@ from datetime import date
 
 import pandas as pd
 
-from include.swing_backtest.trade_signals import CurrentSelection, detect_trade_signals
+from include.swing_backtest.trade_signals import (
+    CurrentSelection,
+    TradeSignalReport,
+    detect_trade_signals,
+    persist_trade_signal_report,
+)
 from include.swing_backtest.strategy_history import SelectedStrategy
 
 
@@ -86,3 +91,37 @@ def test_skips_ticker_when_required_indicator_is_unavailable_on_signal_date():
 
     assert report.signals == ()
     assert report.skipped_tickers == ("PETR4F",)
+
+
+def test_persists_completed_run_when_no_candidates_exist():
+    statements = []
+
+    class Cursor:
+        def execute(self, statement, parameters=None):
+            statements.append((statement, parameters))
+
+        def close(self):
+            pass
+
+    class Connection:
+        def cursor(self):
+            return Cursor()
+
+        def close(self):
+            pass
+
+    persisted = persist_trade_signal_report(
+        TradeSignalReport(signals=(), skipped_tickers=("PETR4F",)),
+        "manual__2026-01-05",
+        date(2026, 1, 5),
+        Connection,
+    )
+
+    assert persisted == 0
+    assert any("SWING_TRADE_SIGNAL_RUN" in statement for statement, _ in statements)
+    run_insert = next(
+        parameters
+        for statement, parameters in statements
+        if statement.startswith("INSERT INTO B3_MARKET.GOLD.SWING_TRADE_SIGNAL_RUN")
+    )
+    assert run_insert == ("manual__2026-01-05", date(2026, 1, 5), 0, 1)

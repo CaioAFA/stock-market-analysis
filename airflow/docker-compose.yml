@@ -56,6 +56,7 @@ services:
       - airflow_logs:/opt/airflow/logs
       - ./dags:/opt/airflow/dags:ro
       - ./include:/opt/airflow/include:ro
+      - ./plugins:/opt/airflow/plugins:ro
       - ./auth:/opt/airflow/auth:ro
       - ${AWS_CONFIG_DIR:?Set AWS_CONFIG_DIR in .env}:/home/airflow/.aws
 

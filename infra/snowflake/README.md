@@ -39,7 +39,8 @@ or upgrade the account for this portfolio project.
    [`swing_trade_signal.sql`](swing_trade_signal.sql) as `ACCOUNTADMIN`.
    This creates `B3_MARKET_WH` as an X-Small standard warehouse, initially
    suspended, with a 60-second auto-suspend and a 300-credit monthly resource
-   monitor. It also creates the bronze tables and `B3_MARKET_INGEST_ROLE`.
+   monitor. It also creates the bronze tables, the Silver quote-observation
+   table, and `B3_MARKET_INGEST_ROLE`.
    The monitor notifies at 50%, suspends at 80%, and immediately suspends at
    90% of quota.
 4. Inspect the `SHOW WAREHOUSES` and `SHOW RESOURCE MONITORS` results from the
@@ -111,6 +112,46 @@ To add the table to an existing account, run as `ACCOUNTADMIN`:
 ```bash
 snow sql --connection b3-market-trial \
   --filename infra/snowflake/swing_trade_signal.sql \
+  --local-only --enable-templating NONE
+```
+
+`swing_trade_telegram_report` also requires `SWING_TRADE_SIGNAL_RUN`. This
+records every completed signal evaluation, including those with zero
+candidates, so reports cannot mistake an earlier nonempty run for a newer
+empty one. Apply it before deploying the updated `swing_trade_signal` DAG:
+
+```bash
+snow sql --connection b3-market-trial \
+  --filename infra/snowflake/swing_trade_signal_run.sql \
+  --local-only --enable-templating NONE
+```
+
+Existing signal rows do not have a corresponding run record. To produce a
+historical Telegram report, rerun `swing_trade_signal` for that signal date
+after applying this migration. The report joins signal and Itaú quote records
+only when their Snowflake ticker values are exactly equal; it does not alter
+ticker suffixes.
+
+## Itaú fractional quote observations
+
+`bootstrap.sql` creates the Silver
+`ITAU_FRACTIONAL_QUOTE` table used by `itau_fractional_quote`. Each row is one
+source observation from a DAG run, containing only the verified fractional
+ticker, the displayed current price, source URL, and collection/load times. It
+does not represent an order, fill, opening price, or source trade timestamp.
+
+The ingestion role receives only `SELECT`, `INSERT`, and `DELETE` on this
+table. The DAG deletes and replaces rows for its own `DAG_RUN_ID` inside one
+transaction when it retries, preserving results from earlier runs.
+
+To add the table to an existing account, rerun `bootstrap.sql` as
+`ACCOUNTADMIN`. This also reapplies the existing warehouse settings and the
+resource monitor quota and triggers without resetting the monitor's monthly
+start date:
+
+```bash
+snow sql --connection b3-market-trial \
+  --filename infra/snowflake/bootstrap.sql \
   --local-only --enable-templating NONE
 ```
 

@@ -16,6 +16,7 @@ from .strategies import Ema921CrossoverStrategy, Ema921CrossoverWithWmaRegimeStr
 from .strategy_history import HISTORY_TABLE, SelectedStrategy
 
 SIGNAL_TABLE = "B3_MARKET.GOLD.SWING_TRADE_SIGNAL"
+SIGNAL_RUN_TABLE = "B3_MARKET.GOLD.SWING_TRADE_SIGNAL_RUN"
 GOLD_INDICATOR_RELATION = "B3_MARKET.GOLD.FCT_PRICE_TECHNICAL_INDICATOR"
 MARKET_COLUMNS = ("ticker", "trade_date", "open_price", "high_price", "low_price", "close_price", "ema_9_close", "ema_21_close", "wma_50_close", "wma_200_close")
 LOGGER = logging.getLogger(__name__)
@@ -153,9 +154,14 @@ def _required_indicator_positions(strategy: SelectedStrategy, index: int) -> tup
     return current_positions + tuple((index - 1, column) for column in prior)
 
 
-def persist_trade_signals(signals: Iterable[TradeSignal], run_id: str, connect: Callable[[], Any]) -> int:
-    """Replace a DAG run's signals atomically so retries are idempotent."""
-    rows = tuple(signals)
+def persist_trade_signal_report(
+    report: TradeSignalReport,
+    run_id: str,
+    trade_date: date,
+    connect: Callable[[], Any],
+) -> int:
+    """Atomically replace one run's signals and its completed-run record."""
+    rows = report.signals
     connection = connect()
     try:
         cursor = connection.cursor()
@@ -163,11 +169,16 @@ def persist_trade_signals(signals: Iterable[TradeSignal], run_id: str, connect: 
             cursor.execute("BEGIN")
             try:
                 cursor.execute(f"DELETE FROM {SIGNAL_TABLE} WHERE dag_run_id = %s", (run_id,))
+                cursor.execute(f"DELETE FROM {SIGNAL_RUN_TABLE} WHERE dag_run_id = %s", (run_id,))
                 for signal in rows:
                     cursor.execute(
                         f"INSERT INTO {SIGNAL_TABLE} (dag_run_id, signal_date, ticker, strategy, parameters, signal_close_price, initial_stop_price, stop_reference_name, stop_reference_price, processed_at) SELECT %s, %s, %s, %s, PARSE_JSON(%s), %s, %s, %s, %s, CURRENT_TIMESTAMP()",
                         (run_id, signal.signal_date, signal.ticker, signal.strategy.value, json.dumps(signal.parameters, sort_keys=True, separators=(",", ":")), signal.signal_close_price, signal.initial_stop_price, signal.stop_reference_name, signal.stop_reference_price),
                     )
+                cursor.execute(
+                    f"INSERT INTO {SIGNAL_RUN_TABLE} (dag_run_id, signal_date, candidate_count, skipped_ticker_count, processed_at) SELECT %s, %s, %s, %s, CURRENT_TIMESTAMP()",
+                    (run_id, trade_date, len(rows), len(report.skipped_tickers)),
+                )
                 cursor.execute("COMMIT")
             except Exception:
                 cursor.execute("ROLLBACK")

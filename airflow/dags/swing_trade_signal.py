@@ -21,7 +21,7 @@ def find_trade_signals() -> None:
     from include.swing_backtest.data_access import parse_trade_date
     from include.swing_backtest.trade_signals import (
         detect_trade_signals,
-        persist_trade_signals,
+        persist_trade_signal_report,
         read_current_selections,
         read_market_data,
     )
@@ -29,10 +29,18 @@ def find_trade_signals() -> None:
     context = get_current_context()
     raw_date = (context["dag_run"].conf or {}).get("trade_date")
     trade_date = parse_trade_date(raw_date) if raw_date is not None else pendulum.now(DEFAULT_TIME_ZONE).date()
+    
     selections = read_current_selections(connect_snowflake)
+    logging.info(f'Selected tickers: {selections}')
+    
     market_data = read_market_data(selections, trade_date, connect_snowflake)
     report = detect_trade_signals(selections, market_data, trade_date)
-    persisted = persist_trade_signals(report.signals, context["dag_run"].run_id, connect_snowflake)
+    persisted = persist_trade_signal_report(
+        report,
+        context["dag_run"].run_id,
+        trade_date,
+        connect_snowflake,
+    )
     for signal in report.signals:
         LOGGER.info(
             "Swing entry candidate ticker=%s strategy=%s signal_date=%s close=%s stop=%s (%s=%s); evaluate at next open",

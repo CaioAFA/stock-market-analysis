@@ -17,3 +17,4 @@ logs/
 notebooks/outputs/
 
 *__pycache__
+airflow/include/swing_backtest/outputs/
