@@ -2,6 +2,7 @@ pytest==8.4.2
 apache-airflow-providers-amazon
 apache-airflow-providers-postgres
 boto3>=1.35,<2
+oci>=2.140,<3
 botocore[crt]>=1.35,<2
 snowflake-connector-python>=3.17,<5
 astronomer-cosmos==1.16.0

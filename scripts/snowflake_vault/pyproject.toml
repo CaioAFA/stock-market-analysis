@@ -1,0 +1,14 @@
+[project]
+name = "market-snowflake-vault-setup"
+version = "0.1.0"
+description = "Prepare local Snowflake connections from OCI Vault"
+requires-python = ">=3.10"
+dependencies = [
+    "oci>=2,<3",
+    "cryptography>=41",
+    "PyYAML>=6,<7",
+    "tomlkit>=0.12,<1",
+]
+
+[tool.uv]
+package = false

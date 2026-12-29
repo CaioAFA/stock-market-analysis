@@ -35,6 +35,64 @@ Airflow resolves the
 `Snowflake` connection directly from this environment variable; the initializer
 creates the `b3_snowflake_ingest` pool.
 
+### Local Snowflake setup from OCI Vault
+
+From the repository root, use the setup script to retrieve the current
+`SNOWFLAKE_CONFIG_JSON` and `SNOWFLAKE_PRIVATE_KEY` secrets. The JSON must be
+an Airflow connection containing `login`, the key passphrase in `password`,
+and `account` in `extra` (an object or JSON string). The key must be an
+encrypted PKCS#8 RSA PEM. The OCI profile must have access to both secrets in
+the specified vault and region. Install UV and Python 3.10 or newer, then run:
+
+```bash
+cd scripts/snowflake_vault
+uv sync
+uv run python setup_snowflake_vault.py \
+  --oci-profile YOUR_PROFILE --vault-ocid YOUR_VAULT_OCID
+```
+
+See the [utility README](../scripts/snowflake_vault/README.md) for prerequisites
+and the UV environment.
+
+The script validates the connection and decrypts the key in memory before
+writing. It updates only `AIRFLOW_CONN_SNOWFLAKE` in `airflow/.env`, the
+`b3_market` dbt profile's `b3_market` output in `~/.dbt/profiles.yml`, and
+the `b3_market` connection in the Snowflake CLI configuration directory (usually
+`~/.snowflake/config.toml`). If a sibling
+`connections.toml` exists, the script updates it instead, since Snowflake CLI
+prefers it for connections. The selected connection becomes the active dbt
+target; other dbt outputs and the CLI default are kept. Select the connection
+explicitly when using the Snowflake CLI. The encrypted PEM is
+written to `airflow/auth/snowflake_vault_key.p8`, mounted in Airflow at
+`/opt/airflow/auth/snowflake_vault_key.p8`. Managed configuration entries have
+comments identifying the script; the PEM cannot contain a comment and is
+identified in the script output. Files are written with mode `0600`; make sure
+`AIRFLOW_UID` matches the host user who owns the key so the container can read
+it. The Airflow env, dbt profile, and Snowflake CLI connection file contain the
+passphrase and must remain private. Output paths within the repository must
+already be Git-ignored.
+
+Use `--help` for secret names, paths, connection name, and database, schema,
+warehouse and role overrides. The key path must be directly inside
+`airflow/auth` to match the Compose mount. Defaults match the Cosmos DAG:
+`B3_MARKET`, `SILVER`, `B3_MARKET_WH`, and `B3_MARKET_INGEST_ROLE`. These
+overrides configure the local dbt and CLI connections, not the DAG's hard-coded
+profile settings. Rerun the script after secret rotation; each file is replaced
+atomically, but the four replacements are not a transaction, so rerun if an
+interruption occurs. Recreate Airflow services after updating the env file.
+For a custom `--snow-config`, set `SNOWFLAKE_HOME` to its directory when later
+using the CLI, so it can find the managed connection.
+
+Optional connection checks require installed `dbt` and/or `snow` executables,
+network access and a provisioned Snowflake user. Append `--check-dbt` and/or
+`--check-snow` to the setup command to run them. The script suppresses command
+output to avoid disclosing credentials. Snowflake CLI 3.17.1 or later can use
+the passphrase stored in its connection file; an existing
+`PRIVATE_KEY_PASSPHRASE` environment variable takes precedence. The optional
+CLI check clears that variable so it verifies the stored passphrase. dbt reads
+its passphrase from the private profile. See the [dbt Snowflake setup](https://docs.getdbt.com/docs/local/connect-data-platform/snowflake-setup)
+and [Snowflake CLI connection documentation](https://docs.snowflake.com/en/developer-guide/snowflake-cli/connecting/configure-connections).
+
 ## dbt Cosmos DAG
 
 `b3_market_dbt_build` is a manually triggered Cosmos DAG. It renders the dbt
@@ -171,24 +229,44 @@ link can be opened on Android, Windows, and Linux; the device decides whether
 to use the ChatGPT app or a browser. The `q` parameter is not a guaranteed
 public API, so the visible prompt is the fallback.
 
-Create a bot with [@BotFather](https://t.me/BotFather), copy its token, then
-open a private chat with the bot and send `/start`. To find the chat ID, send a
-message to the bot and run this locally after setting `TELEGRAM_BOT_TOKEN`:
+Create a bot with [@BotFather](https://t.me/BotFather), start a private
+chat with it, and obtain the chat ID through Telegram's `getUpdates` API.
+Keep the bot token and API response private. Create two text secrets in OCI
+Vault named `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Set `OCI_VAULT_OCID`
+and `OCI_AUTH_MODE` in the ignored `airflow/.env`. The helper reads each
+current secret when the task starts, so subsequent runs pick up changes.
 
-```bash
-curl -sS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates"
-```
+After creating a vault, allow about five minutes for it to become available
+before creating its secrets. Confirm the vault is active and appears in the
+correct region and compartment; it may take longer to appear.
 
-Find the private chat's `message.chat.id` in the response. Set both values in
-the ignored `.env` file:
+For **local profile authentication**, set `OCI_AUTH_MODE=profile`, configure
+an OCI API signing key and profile using `oci setup config`. The OCI user must
+have IAM permission to read the two secret bundles. If an existing group and
+policy already grant this access, creating a separate identity-domain group
+and policy is optional; a dedicated group and a policy restricted to these
+secrets can provide tighter access control.
+Set `OCI_PROFILE` (default `DEFAULT`) and `OCI_CONFIG_FILE` to the path visible
+to Airflow. Compose mounts `~/.oci/config` read-only at
+`/home/airflow/.oci/config` and `~/.ssh/oracle-cloud-api-key.pem` read-only at
+`/home/airflow/.ssh/oracle-cloud-api-key.pem`. Set the profile's `key_file` to
+that container key path, and ensure the container user can read both files.
+Both host files must exist when these services start, including in instance
+principal mode. Never commit the configuration or key. For standalone Airflow,
+use host paths.
 
-```dotenv
-TELEGRAM_BOT_TOKEN=replace-with-the-token-from-botfather
-TELEGRAM_CHAT_ID=replace-with-the-private-chat-id
-```
+For **OCI Compute instance principal authentication**, set
+`OCI_AUTH_MODE=instance_principal`. Create a dynamic group matching the
+instance and an IAM policy granting that group permission to read the two
+secret bundles in their compartment. The task container must be able to reach
+the instance metadata service and OCI endpoints. No user profile or API key
+file is required. See [OCI instance principal setup](https://docs.oracle.com/en-us/iaas/Content/Identity/Tasks/callingservicesfrominstances.htm)
+and [OCI secret access policies](https://docs.oracle.com/en-us/iaas/Content/secret-management/Concepts/manage-secrets.htm).
 
-Recreate the Compose services so they receive the new environment values, then
-trigger the DAG from the UI or CLI:
+Recreate the Compose services after changing authentication settings. Verify
+access with a manual task or a small local check that calls `get_secret` for
+both names and reports success only; never print the returned values. Then,
+when a message is desired, trigger the DAG from the UI or CLI:
 
 ```bash
 docker compose up -d --force-recreate

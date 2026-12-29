@@ -13,7 +13,8 @@ from typing import Any
 import pendulum
 from airflow.sdk import dag, task
 
-from include.config import DEFAULT_TIME_ZONE, required_setting
+from include.config import DEFAULT_TIME_ZONE
+from include.oci_vault import get_secret
 
 
 LOGGER = logging.getLogger(__name__)
@@ -55,8 +56,8 @@ def send_telegram_message(bot_token: str, chat_id: str, message: str) -> None:
 @task(retries=0)
 def send_sample_message() -> None:
     """Send a visible sample prompt and its ChatGPT link to Telegram."""
-    bot_token = required_setting("TELEGRAM_BOT_TOKEN")
-    chat_id = required_setting("TELEGRAM_CHAT_ID")
+    bot_token = get_secret("TELEGRAM_BOT_TOKEN")
+    chat_id = get_secret("TELEGRAM_CHAT_ID")
     prompt_link = chatgpt_prompt_link(CHATGPT_PROMPT)
     message = (
         f"Sample message from Airflow.\n\nChatGPT prompt: {html.escape(CHATGPT_PROMPT)}\n"

@@ -59,6 +59,18 @@ services:
       - ./plugins:/opt/airflow/plugins:ro
       - ./auth:/opt/airflow/auth:ro
       - ${AWS_CONFIG_DIR:?Set AWS_CONFIG_DIR in .env}:/home/airflow/.aws
+      - type: bind
+        source: ~/.oci/config
+        target: /home/airflow/.oci/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ~/.ssh/oracle-cloud-api-key.pem
+        target: /home/airflow/.ssh/oracle-cloud-api-key.pem
+        read_only: true
+        bind:
+          create_host_path: false
 
   airflow-api-server:
     build:

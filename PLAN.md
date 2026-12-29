@@ -11,6 +11,12 @@ Build an educational research platform for B3 market data. The initial analytics
 - Do not mark work complete based only on implementation; record failed or blocked validation as incomplete with the reason.
 - Review this checklist at the end of each working session so the plan remains the source of truth for project progress.
 
+## Credential configuration
+
+- Credentials should use shared configuration across projects. Telegram tasks retrieve their token and chat ID directly from OCI Vault at task execution; migrate other credentials deliberately, using environment variables where appropriate, including for dbt, Airflow, local databases, and external services. Use consistent variable names and a shared environment configuration so each credential can be configured once and made available to the components that need it.
+- Keep actual credential values out of version control, documentation, and logs. Document variable names and non-secret examples in an environment template; distribute the values securely to each runtime.
+- [ ] Inventory existing credential configuration and migrate each component to the shared environment-variable convention. Validate that each service receives the required values and that no credentials are exposed in tracked files or logs.
+
 ## Initial Universe
 
 The initial scope is 20 B3 tickers across five peer groups. Ticker/provider compatibility remains a prerequisite to completing Phase 0.

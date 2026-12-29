@@ -50,7 +50,7 @@ def test_missing_signal_run_sends_notice_without_reading_candidates(monkeypatch)
     sent = []
     monkeypatch.setattr(telegram_report, "read_latest_signal_run", lambda *args: None)
     monkeypatch.setattr(telegram_report, "send_message", lambda token, chat_id, message: sent.append(message))
-    monkeypatch.setattr(dag_module, "required_setting", lambda name: name)
+    monkeypatch.setattr(dag_module, "get_secret", lambda name: name)
 
     def unexpected_read(*args):
         raise AssertionError("No candidates should be read when the signal run is missing")

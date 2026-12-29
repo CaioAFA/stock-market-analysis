@@ -10,8 +10,9 @@ from airflow.exceptions import AirflowSkipException
 from airflow.sdk import dag, get_current_context, task
 
 from include.alerts import notify_dag_failure
-from include.config import DEFAULT_TIME_ZONE, required_setting
+from include.config import DEFAULT_TIME_ZONE
 from include.market_calendar import is_trading_day, previous_trading_day
+from include.oci_vault import get_secret
 
 
 LOGGER = logging.getLogger(__name__)
@@ -39,7 +40,7 @@ def prepare_and_send_report(reference_date_value: str) -> None:
     reference_date = date.fromisoformat(reference_date_value)
     signal_date = previous_trading_day(reference_date)
     signal_run = read_latest_signal_run(signal_date, connect_snowflake)
-    bot_token, chat_id = required_setting("TELEGRAM_BOT_TOKEN"), required_setting("TELEGRAM_CHAT_ID")
+    bot_token, chat_id = get_secret("TELEGRAM_BOT_TOKEN"), get_secret("TELEGRAM_CHAT_ID")
     if signal_run is None:
         send_message(
             bot_token,
