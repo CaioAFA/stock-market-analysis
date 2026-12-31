@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from include.common.connections import connect_snowflake
+from include.config import SNOWFLAKE_DATABASE
 from include.common.cotahist import (
     COTAHIST_LINE_FIELD_NAMES,
     decode_source_record,
@@ -20,8 +21,8 @@ from include.cotahist.cotahist_s3 import download_raw, read_manifest
 
 LOGGER = logging.getLogger(__name__)
 
-FILE_TABLE = "B3_MARKET.BRONZE.COTAHIST_FILE"
-LINE_TABLE = "B3_MARKET.BRONZE.COTAHIST_LINE"
+FILE_TABLE = f"{SNOWFLAKE_DATABASE}.BRONZE.COTAHIST_FILE"
+LINE_TABLE = f"{SNOWFLAKE_DATABASE}.BRONZE.COTAHIST_LINE"
 STAGED_FIELD_COLUMNS = ", ".join(
     f"{name.upper()} VARCHAR" for name in COTAHIST_LINE_FIELD_NAMES
 )

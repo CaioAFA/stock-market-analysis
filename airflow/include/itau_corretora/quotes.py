@@ -15,13 +15,14 @@ from html.parser import HTMLParser
 from typing import Any, Callable, Iterable
 
 from include.common.connections import connect_snowflake
-from include.swing_backtest.strategy_history import HISTORY_TABLE
+from include.config import SNOWFLAKE_DATABASE
+from include.swing_backtest.strategy_history import STRATEGY_HISTORY_TABLE
 
 
 LOGGER = logging.getLogger(__name__)
 SOURCE_NAME = "itau_corretora"
 SOURCE_HOST = "www.itaucorretora.com.br"
-QUOTE_TABLE = "B3_MARKET.SILVER.ITAU_FRACTIONAL_QUOTE"
+QUOTE_TABLE = f"{SNOWFLAKE_DATABASE}.SILVER.ITAU_FRACTIONAL_QUOTE"
 HTTP_TIMEOUT_SECONDS = 30
 MAX_RESPONSE_BYTES = 2_000_000
 
@@ -44,7 +45,7 @@ def read_fractional_tickers(connect: Callable[[], Any] = connect_snowflake) -> t
     try:
         cursor = connection.cursor()
         try:
-            cursor.execute(f"SELECT ticker FROM {HISTORY_TABLE} WHERE is_latest ORDER BY ticker")
+            cursor.execute(f"SELECT ticker FROM {STRATEGY_HISTORY_TABLE} WHERE is_latest ORDER BY ticker")
             selected_tickers = tuple(str(row[0]).upper() for row in cursor.fetchall())
         finally:
             cursor.close()

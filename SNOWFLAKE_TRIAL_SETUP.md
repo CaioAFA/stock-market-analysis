@@ -47,7 +47,7 @@ Only continue after this succeeds.
 From the repository root, run:
 
 ```bash
-bash scripts/bootstrap_snowflake.sh b3-market-trial
+MARKET_APP_SNOWFLAKE_DATABASE=B3_MARKET bash scripts/bootstrap_snowflake.sh b3-market-trial
 ```
 
 The script runs `infra/snowflake/bootstrap.sql` and

@@ -30,13 +30,14 @@ or upgrade the account for this portfolio project.
 3. From the repository root, run:
 
    ```bash
-   bash scripts/bootstrap_snowflake.sh b3-market-trial
+   MARKET_APP_SNOWFLAKE_DATABASE=B3_MARKET bash scripts/bootstrap_snowflake.sh b3-market-trial
    ```
 
-   The runner executes [`bootstrap.sql`](bootstrap.sql),
-   [`bronze.sql`](bronze.sql), and
-   [`swing_strategy.sql`](swing_strategy.sql), and
-   [`swing_trade_signal.sql`](swing_trade_signal.sql) as `ACCOUNTADMIN`.
+   The runner executes every `.sql` file in `infra/snowflake` in alphabetical
+   order. Currently these are [`bootstrap.sql`](bootstrap.sql),
+   [`bronze.sql`](bronze.sql), [`swing_strategy.sql`](swing_strategy.sql),
+   [`swing_trade_signal.sql`](swing_trade_signal.sql), and
+   [`swing_trade_signal_run.sql`](swing_trade_signal_run.sql) as `ACCOUNTADMIN`.
    This creates `B3_MARKET_WH` as an X-Small standard warehouse, initially
    suspended, with a 60-second auto-suspend and a 300-credit monthly resource
    monitor. It also creates the bronze tables, the Silver quote-observation
@@ -52,6 +53,36 @@ or upgrade the account for this portfolio project.
    Resource monitors cover user-managed warehouses, not serverless features or
    storage. Keep these outside the MVP unless their cost is separately tracked.
 
+## Choose the database
+
+Set `MARKET_APP_SNOWFLAKE_DATABASE` to `B3_MARKET_STAGING` for staging or
+`B3_MARKET` for production. The setting is required. For example, run
+`MARKET_APP_SNOWFLAKE_DATABASE=B3_MARKET_STAGING bash scripts/bootstrap_snowflake.sh b3-market-trial`
+from the repository root to provision staging. The databases share the existing
+warehouse, monitor, role, and service user. Bootstrap also reapplies shared
+warehouse and monitor settings. This separation does not prevent a user with
+access to both databases from writing to production.
+
+Export the chosen `MARKET_APP_SNOWFLAKE_DATABASE` in your shell before running the
+commands below. Run all `.sql` files in alphabetical order with
+`bash scripts/snowflake_sql.sh b3-market-trial`, or pass a file path as the
+second argument to run just that file. `bootstrap_snowflake.sh` delegates to
+the same runner. Execution stops when the CLI reports an error; earlier
+statements may already have committed. Adding a SQL file to this directory
+therefore includes it in future full runs.
+
+Each SQL template starts with a single `{{SNOWFLAKE_SQL_RUNNER}}` guard
+followed by an explanation. The runner removes the guard before execution.
+When run directly, the first statement fails, but a client configured to
+continue after errors can still execute later statements. This is an accidental
+misuse deterrent, not an access control; Snowflake permissions remain the
+security boundary. The runner validates the
+setting and prints the selected file and database before execution. Set the same variable in
+`airflow/.env` and recreate Airflow services to select its database. For local
+dbt and Snowflake CLI, choose a profile/connection configured for the same
+database; the local setup script requires the same OS environment variable.
+Keep staging source data and any external outputs appropriate for test runs.
+
 ## Rebuild existing COTAHIST bronze tables
 
 The lossless field-level COTAHIST schema is a destructive replacement of the
@@ -60,9 +91,7 @@ run this one-time migration as `ACCOUNTADMIN`, rerun `bronze.sql` to create the
 new tables, then reload the archives through the Airflow backfill DAG:
 
 ```bash
-snow sql --connection b3-market-trial \
-  --filename infra/snowflake/bronze.sql \
-  --local-only --enable-templating NONE
+bash scripts/snowflake_sql.sh b3-market-trial infra/snowflake/bronze.sql
 ```
 
 The migration drops both COTAHIST bronze tables and their existing rows before
@@ -88,9 +117,7 @@ To add these tables to an existing account without rerunning the bootstrap,
 run as `ACCOUNTADMIN`:
 
 ```bash
-snow sql --connection b3-market-trial \
-  --filename infra/snowflake/swing_strategy.sql \
-  --local-only --enable-templating NONE
+bash scripts/snowflake_sql.sh b3-market-trial infra/snowflake/swing_strategy.sql
 ```
 
 ## Swing trade signals
@@ -110,9 +137,7 @@ it writes.
 To add the table to an existing account, run as `ACCOUNTADMIN`:
 
 ```bash
-snow sql --connection b3-market-trial \
-  --filename infra/snowflake/swing_trade_signal.sql \
-  --local-only --enable-templating NONE
+bash scripts/snowflake_sql.sh b3-market-trial infra/snowflake/swing_trade_signal.sql
 ```
 
 `swing_trade_telegram_report` also requires `SWING_TRADE_SIGNAL_RUN`. This
@@ -121,9 +146,7 @@ candidates, so reports cannot mistake an earlier nonempty run for a newer
 empty one. Apply it before deploying the updated `swing_trade_signal` DAG:
 
 ```bash
-snow sql --connection b3-market-trial \
-  --filename infra/snowflake/swing_trade_signal_run.sql \
-  --local-only --enable-templating NONE
+bash scripts/snowflake_sql.sh b3-market-trial infra/snowflake/swing_trade_signal_run.sql
 ```
 
 Existing signal rows do not have a corresponding run record. To produce a
@@ -141,8 +164,10 @@ ticker, the displayed current price, source URL, and collection/load times. It
 does not represent an order, fill, opening price, or source trade timestamp.
 
 The ingestion role receives only `SELECT`, `INSERT`, and `DELETE` on this
-table. The DAG deletes and replaces rows for its own `DAG_RUN_ID` inside one
-transaction when it retries, preserving results from earlier runs.
+table. The DAG archives snapshots in S3 and atomically replaces each available
+trading day from its snapshots. The bootstrap adds and backfills the local
+datetime on existing tables. See the Airflow README for restore mode and archive
+limitations.
 
 To add the table to an existing account, rerun `bootstrap.sql` as
 `ACCOUNTADMIN`. This also reapplies the existing warehouse settings and the
@@ -150,9 +175,7 @@ resource monitor quota and triggers without resetting the monitor's monthly
 start date:
 
 ```bash
-snow sql --connection b3-market-trial \
-  --filename infra/snowflake/bootstrap.sql \
-  --local-only --enable-templating NONE
+bash scripts/snowflake_sql.sh b3-market-trial infra/snowflake/bootstrap.sql
 ```
 
 ## Local Airflow ingestion account
@@ -202,7 +225,9 @@ their own recreation or reload steps in later phases.
 
 ## dbt access to existing tables
 
-The Airflow dbt DAG currently uses `B3_MARKET_INGEST_ROLE`. Run the following
+The Airflow dbt DAG currently uses `B3_MARKET_INGEST_ROLE`. The following
+manual SQL examples target production; replace `B3_MARKET` with
+`B3_MARKET_STAGING` when preparing staging. Run the following
 as a role authorized to grant privileges, such as `ACCOUNTADMIN`. These grants
 allow dbt to access the existing schemas and create model tables:
 

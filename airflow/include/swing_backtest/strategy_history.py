@@ -8,9 +8,11 @@ from enum import Enum
 import json
 from typing import Any, Callable, Iterable
 
+from include.config import SNOWFLAKE_DATABASE
 
-HISTORY_TABLE = "B3_MARKET.GOLD.SWING_STRATEGY_HISTORY"
-WATERMARK_TABLE = "B3_MARKET.GOLD.SWING_STRATEGY_PROCESSING_WATERMARK"
+
+STRATEGY_HISTORY_TABLE = f"{SNOWFLAKE_DATABASE}.GOLD.SWING_STRATEGY_HISTORY"
+WATERMARK_TABLE = f"{SNOWFLAKE_DATABASE}.GOLD.SWING_STRATEGY_PROCESSING_WATERMARK"
 
 
 class SelectedStrategy(str, Enum):
@@ -116,7 +118,7 @@ def persist_selections(
                 cursor.execute(
                     f"""
                     SELECT ticker
-                    FROM {HISTORY_TABLE}
+                    FROM {STRATEGY_HISTORY_TABLE}
                     WHERE is_latest
                     GROUP BY ticker
                     HAVING COUNT(*) > 1
@@ -128,7 +130,7 @@ def persist_selections(
                     raise ValueError(f"Strategy history has multiple current rows for {duplicate[0]}")
 
                 cursor.execute(
-                    f"SELECT ticker, strategy, TO_JSON(parameters) FROM {HISTORY_TABLE} WHERE is_latest"
+                    f"SELECT ticker, strategy, TO_JSON(parameters) FROM {STRATEGY_HISTORY_TABLE} WHERE is_latest"
                 )
                 current = {
                     str(ticker): (str(strategy), _canonical_json(str(parameters)))
@@ -141,12 +143,12 @@ def persist_selections(
                         continue
 
                     cursor.execute(
-                        f"UPDATE {HISTORY_TABLE} SET is_latest = FALSE WHERE ticker = %s AND is_latest",
+                        f"UPDATE {STRATEGY_HISTORY_TABLE} SET is_latest = FALSE WHERE ticker = %s AND is_latest",
                         (selection.ticker,),
                     )
                     cursor.execute(
                         f"""
-                        INSERT INTO {HISTORY_TABLE} (
+                        INSERT INTO {STRATEGY_HISTORY_TABLE} (
                             ticker, strategy, parameters, raw_profit, profit,
                             processed_at, source_trade_date, is_latest
                         ) SELECT %s, %s, PARSE_JSON(%s), %s, %s, CURRENT_TIMESTAMP(), %s, TRUE

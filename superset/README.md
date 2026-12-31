@@ -40,6 +40,8 @@ only at execution time. Keep that password in a password manager.
 ```sql
 USE ROLE ACCOUNTADMIN;
 
+-- These examples target production. For staging, replace database B3_MARKET
+-- with B3_MARKET_STAGING in the grants and connection URI.
 CREATE ROLE IF NOT EXISTS B3_MARKET_SUPERSET_ROLE;
 GRANT USAGE ON WAREHOUSE B3_MARKET_WH TO ROLE B3_MARKET_SUPERSET_ROLE;
 GRANT USAGE ON DATABASE B3_MARKET TO ROLE B3_MARKET_SUPERSET_ROLE;

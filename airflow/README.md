@@ -38,26 +38,32 @@ creates the `b3_snowflake_ingest` pool.
 ### Local Snowflake setup from OCI Vault
 
 From the repository root, use the setup script to retrieve the current
-`SNOWFLAKE_CONFIG_JSON` and `SNOWFLAKE_PRIVATE_KEY` secrets. The JSON must be
+`SNOWFLAKE_CONFIG_JSON`, `SNOWFLAKE_PRIVATE_KEY`, and
+`SNOWFLAKE_CONFIG_JSON_ACCOUNTADMIN` secrets. The JSON must be
 an Airflow connection containing `login`, the key passphrase in `password`,
 and `account` in `extra` (an object or JSON string). The key must be an
-encrypted PKCS#8 RSA PEM. The OCI profile must have access to both secrets in
-the specified vault and region. Install UV and Python 3.10 or newer, then run:
+encrypted PKCS#8 RSA PEM. The OCI profile must have access to all three secrets in
+the specified vault and region. The administrator JSON must contain nonempty
+`account`, `user`, `password`, `role`, and `host` strings. Install UV and
+Python 3.10 or newer, then run:
 
 ```bash
-cd scripts/snowflake_vault
+cd scripts/local_setup
 uv sync
-uv run python setup_snowflake_vault.py \
+export MARKET_APP_SNOWFLAKE_DATABASE=B3_MARKET_STAGING
+uv run python setup_local.py \
   --oci-profile YOUR_PROFILE --vault-ocid YOUR_VAULT_OCID
 ```
 
-See the [utility README](../scripts/snowflake_vault/README.md) for prerequisites
+See the [utility README](../scripts/local_setup/README.md) for prerequisites
 and the UV environment.
 
 The script validates the connection and decrypts the key in memory before
-writing. It updates only `AIRFLOW_CONN_SNOWFLAKE` in `airflow/.env`, the
+writing. It updates `AIRFLOW_CONN_SNOWFLAKE` and `MARKET_APP_SNOWFLAKE_DATABASE`
+in `airflow/.env`, the
 `b3_market` dbt profile's `b3_market` output in `~/.dbt/profiles.yml`, and
-the `b3_market` connection in the Snowflake CLI configuration directory (usually
+the `b3_market` and `b3_market_admin` connections in the Snowflake CLI
+configuration directory (usually
 `~/.snowflake/config.toml`). If a sibling
 `connections.toml` exists, the script updates it instead, since Snowflake CLI
 prefers it for connections. The selected connection becomes the active dbt
@@ -68,16 +74,16 @@ written to `airflow/auth/snowflake_vault_key.p8`, mounted in Airflow at
 comments identifying the script; the PEM cannot contain a comment and is
 identified in the script output. Files are written with mode `0600`; make sure
 `AIRFLOW_UID` matches the host user who owns the key so the container can read
-it. The Airflow env, dbt profile, and Snowflake CLI connection file contain the
-passphrase and must remain private. Output paths within the repository must
+it. The Airflow env and dbt profile contain the key passphrase; the Snowflake
+CLI connection file also contains the administrator password. Keep them private. Output paths within the repository must
 already be Git-ignored.
 
-Use `--help` for secret names, paths, connection name, and database, schema,
-warehouse and role overrides. The key path must be directly inside
-`airflow/auth` to match the Compose mount. Defaults match the Cosmos DAG:
-`B3_MARKET`, `SILVER`, `B3_MARKET_WH`, and `B3_MARKET_INGEST_ROLE`. These
-overrides configure the local dbt and CLI connections, not the DAG's hard-coded
-profile settings. Rerun the script after secret rotation; each file is replaced
+Use `--help` for secret names, paths, connection name, schema, warehouse,
+and role overrides. The key path must be directly inside `airflow/auth` to
+match the Compose mount. The required OS environment variable
+`MARKET_APP_SNOWFLAKE_DATABASE` selects `B3_MARKET` or `B3_MARKET_STAGING`. Other
+defaults match the Cosmos DAG: `SILVER`, `B3_MARKET_WH`, and
+`B3_MARKET_INGEST_ROLE`. Rerun the script after secret rotation; each file is replaced
 atomically, but the four replacements are not a transaction, so rerun if an
 interruption occurs. Recreate Airflow services after updating the env file.
 For a custom `--snow-config`, set `SNOWFLAKE_HOME` to its directory when later
@@ -103,12 +109,14 @@ instead of running dbt in the scheduler.
 
 The DAG reuses the `Snowflake` Airflow connection and its account, login,
 private key file, and key passphrase used by COTAHIST ingestion. Its dbt
-profile selects `B3_MARKET_INGEST_ROLE`, database `B3_MARKET`, warehouse
-`B3_MARKET_WH`, and target schema `SILVER`.
+profile selects `B3_MARKET_INGEST_ROLE`, the database selected by
+`MARKET_APP_SNOWFLAKE_DATABASE` (`B3_MARKET` for production, `B3_MARKET_STAGING` for staging),
+warehouse `B3_MARKET_WH`, and target schema `SILVER`. The dbt Bronze source
+uses the same target database. Recreate Airflow services after changing it.
 
 The dbt role needs `USAGE` on the warehouse and database; `USAGE` and create/
 write privileges in `BRONZE`, `SILVER`, and `GOLD`; and `SELECT` on
-`B3_MARKET.BRONZE.COTAHIST_LINE`. Grant these privileges before triggering the
+`<database>.BRONZE.COTAHIST_LINE`. Grant these privileges before triggering the
 DAG. See the [Snowflake guide](../infra/snowflake/README.md#dbt-access-to-existing-tables)
 for the grants and ownership checks for existing tables.
 
@@ -163,10 +171,11 @@ pandas and Plotly dependencies declared in `requirements.txt`.
 `itau_fractional_quote` collects the current
 fractional-market price only. It reads current strategy-selection tickers,
 adds the fractional `F` suffix, and validates that Itaú's fractional section
-returns that exact ticker before it stores the displayed price in Snowflake
-Silver. The record includes the source URL and collection time, but no opening,
-daily range, volume, raw HTML, or execution data. A retry atomically replaces
-that run's rows. It does not place trades or track actual fills.
+returns that exact ticker before archiving the displayed price in S3 and loading
+it into Snowflake Silver. The record includes the source URL and collection time,
+but no opening, daily range, volume, raw HTML, or execution data. Each available
+trading day is atomically replaced from its snapshots. It does not place trades
+or track actual fills.
 
 `infra/snowflake/bootstrap.sql` provisions the table and ingestion-role grants.
 The DAG uses the existing Snowflake connection. Its registered timetable
@@ -393,3 +402,20 @@ For Compose validation and in-container DAG parsing:
 docker compose config --quiet
 docker compose run --rm airflow-cli dags list
 ```
+
+### Fractional quote archive and restore
+
+Before deploying the updated DAG, run `infra/snowflake/bootstrap.sql` as
+`ACCOUNTADMIN` to add and backfill the datetime column. The bootstrap also
+reapplies warehouse and resource monitor settings. The `S3` connection needs list, read, and write
+access to `B3_RAW_BUCKET`. Snapshots are stored under
+`itau-fractional-quotes/YYYY-MM-DD/HH:MM:SS.json` in São Paulo time. Verify
+that the bucket's retention policy preserves these objects for as long as needed.
+
+The trigger form's **Run mode** defaults to **normal**, which collects, archives,
+and loads quotes. Choose **restore_only** to load existing S3 snapshots without
+collecting. An empty table is rebuilt from 2026-12-22 through today; otherwise
+the latest Snowflake date is reloaded inclusively. Missing trading days are
+logged and skipped, and are not revisited after a later date is loaded. Existing
+rows without an archive can be lost when their day is replaced. The checked B3
+calendar currently ends in 2027 and must be extended before subsequent years.

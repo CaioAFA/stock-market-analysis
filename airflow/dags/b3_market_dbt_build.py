@@ -9,7 +9,7 @@ from cosmos.operators.local import DbtTestLocalOperator
 from cosmos.profiles import SnowflakeEncryptedPrivateKeyFilePemProfileMapping
 
 from include.alerts import notify_dag_failure
-from include.config import SNOWFLAKE_CONN_ID
+from include.config import SNOWFLAKE_CONN_ID, SNOWFLAKE_DATABASE
 
 
 DBT_PROJECT_PATH = "/opt/airflow/dbt"
@@ -25,7 +25,7 @@ def dbt_profile_config() -> ProfileConfig:
         profile_mapping=SnowflakeEncryptedPrivateKeyFilePemProfileMapping(
             conn_id=SNOWFLAKE_CONN_ID,
             profile_args={
-                "database": "B3_MARKET",
+                "database": SNOWFLAKE_DATABASE,
                 "schema": "SILVER",
                 "warehouse": "B3_MARKET_WH",
                 # "role": "B3_MARKET_DBT_ROLE",

@@ -10,14 +10,16 @@ from typing import Any, Callable, Iterable
 
 import pandas as pd
 
+from include.config import SNOWFLAKE_DATABASE
+
 from .data import normalize_market_data
 from .rules import MovingAverageSupportStopLoss, RiskRewardTarget, TimeLimit, TrailingStop
 from .strategies import Ema921CrossoverStrategy, Ema921CrossoverWithWmaRegimeStrategy, MeanReversionToEma21Strategy, Strategy, TrendAlignmentStrategy, TrendPullbackToEma21Strategy, Wma50200CrossoverStrategy
-from .strategy_history import HISTORY_TABLE, SelectedStrategy
+from .strategy_history import STRATEGY_HISTORY_TABLE, SelectedStrategy
 
-SIGNAL_TABLE = "B3_MARKET.GOLD.SWING_TRADE_SIGNAL"
-SIGNAL_RUN_TABLE = "B3_MARKET.GOLD.SWING_TRADE_SIGNAL_RUN"
-GOLD_INDICATOR_RELATION = "B3_MARKET.GOLD.FCT_PRICE_TECHNICAL_INDICATOR"
+SIGNAL_TABLE = f"{SNOWFLAKE_DATABASE}.GOLD.SWING_TRADE_SIGNAL"
+SIGNAL_RUN_TABLE = f"{SNOWFLAKE_DATABASE}.GOLD.SWING_TRADE_SIGNAL_RUN"
+GOLD_INDICATOR_RELATION = f"{SNOWFLAKE_DATABASE}.GOLD.FCT_PRICE_TECHNICAL_INDICATOR"
 MARKET_COLUMNS = ("ticker", "trade_date", "open_price", "high_price", "low_price", "close_price", "ema_9_close", "ema_21_close", "wma_50_close", "wma_200_close")
 LOGGER = logging.getLogger(__name__)
 
@@ -55,7 +57,7 @@ def read_current_selections(connect: Callable[[], Any]) -> tuple[CurrentSelectio
     try:
         cursor = connection.cursor()
         try:
-            cursor.execute(f"SELECT ticker, strategy, TO_JSON(parameters) FROM {HISTORY_TABLE} WHERE is_latest")
+            cursor.execute(f"SELECT ticker, strategy, TO_JSON(parameters) FROM {STRATEGY_HISTORY_TABLE} WHERE is_latest")
             rows = cursor.fetchall()
         finally:
             cursor.close()

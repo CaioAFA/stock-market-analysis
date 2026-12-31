@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configure local Snowflake clients from two OCI Vault secrets."""
+"""Configure local Snowflake clients from OCI Vault secrets."""
 
 import argparse
 import base64
@@ -17,8 +17,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 ROOT = Path(__file__).resolve().parents[2]
-MARKER = "Managed by scripts/snowflake_vault/setup_snowflake_vault.py"
-OLD_MARKER = "Managed by scripts/setup_snowflake_vault.py"
+MARKER = "Managed by scripts/local_setup/setup_local.py"
+OLD_MARKERS = ("Managed by scripts/snowflake_vault/setup_local.py",
+               "Managed by scripts/setup_snowflake_vault.py",
+               "Managed by scripts/snowflake_vault/setup_snowflake_vault.py")
 
 
 def default_snow_config() -> Path:
@@ -37,13 +39,13 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--vault-ocid", required=True)
     parser.add_argument("--oci-config", default="~/.oci/config")
     parser.add_argument("--config-secret", default="SNOWFLAKE_CONFIG_JSON")
+    parser.add_argument("--admin-config-secret", default="SNOWFLAKE_CONFIG_JSON_ACCOUNTADMIN")
     parser.add_argument("--key-secret", default="SNOWFLAKE_PRIVATE_KEY")
     parser.add_argument("--connection", default="b3_market")
     parser.add_argument("--airflow-env", type=Path, default=ROOT / "airflow/.env")
     parser.add_argument("--key-path", type=Path, default=ROOT / "airflow/auth/snowflake_vault_key.p8")
     parser.add_argument("--dbt-profile", type=Path, default=Path("~/.dbt/profiles.yml"))
     parser.add_argument("--snow-config", type=Path, default=default_snow_config())
-    parser.add_argument("--database", default="B3_MARKET")
     parser.add_argument("--schema", default="SILVER")
     parser.add_argument("--warehouse", default="B3_MARKET_WH")
     parser.add_argument("--role", default="B3_MARKET_INGEST_ROLE")
@@ -83,6 +85,24 @@ def validate_connection(raw: str, key: str) -> tuple[dict, dict]:
     return connection, extra
 
 
+def validate_admin_connection(raw: str) -> dict[str, str]:
+    """Validate and select the administrator's Snowflake CLI connection fields."""
+    fields = ("account", "user", "password", "role", "host")
+    try:
+        connection = json.loads(raw)
+        if not isinstance(connection, dict):
+            raise ValueError()
+
+        for field in fields:
+            value = connection.get(field)
+            if not isinstance(value, str) or not value.strip() or any(c in value for c in "\r\n\x00"):
+                raise ValueError()
+    except (ValueError, TypeError):
+        raise ValueError("Invalid administrator connection JSON: account, user, password, role, and host are required") from None
+
+    return {field: connection[field] for field in fields}
+
+
 def checked_path(path: Path) -> Path:
     path = path.expanduser().absolute()
     if path.is_symlink():
@@ -99,29 +119,40 @@ def read_file(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
-def airflow_content(original: str, connection: dict) -> str:
-    # Compose expands dollars even inside quoted dotenv values.
-    value = json.dumps(json.dumps(connection, separators=(",", ":"), ensure_ascii=True)).replace("$", "$$")
+def set_airflow_value(original: str, name: str, value: str) -> str:
+    """Update a single dotenv entry while preserving unrelated settings."""
     lines = original.splitlines(keepends=True)
-    matches = [i for i, line in enumerate(lines) if re.match(r"^\s*(?:export\s+)?AIRFLOW_CONN_SNOWFLAKE\s*=", line)]
+    pattern = rf"^\s*(?:export\s+)?{re.escape(name)}\s*="
+    matches = [i for i, line in enumerate(lines) if re.match(pattern, line)]
     if len(matches) > 1:
-        raise ValueError("Multiple AIRFLOW_CONN_SNOWFLAKE entries in Airflow env")
-    entry = f"AIRFLOW_CONN_SNOWFLAKE={value}\n"
+        raise ValueError(f"Multiple {name} entries in Airflow env")
+
+    entry = f"{name}={value}\n"
     if matches:
         i = matches[0]
         existing = lines[i].split("=", 1)[1].strip()
         if existing.startswith(('"', "'")) and not existing.endswith(existing[0]):
-            raise ValueError("Cannot safely replace a multiline Airflow connection")
+            raise ValueError(f"Cannot safely replace multiline {name} in Airflow env")
+
         lines[i] = entry
-        if i and (MARKER in lines[i - 1] or OLD_MARKER in lines[i - 1]):
+        if i and any(marker in lines[i - 1] for marker in (MARKER, *OLD_MARKERS)):
             lines[i - 1] = f"# {MARKER}\n"
         else:
             lines.insert(i, f"# {MARKER}\n")
     else:
         if lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"
+
         lines.extend([f"# {MARKER}\n", entry])
+
     return "".join(lines)
+
+
+def airflow_content(original: str, connection: dict, database: str) -> str:
+    # Compose expands dollars even inside quoted dotenv values.
+    value = json.dumps(json.dumps(connection, separators=(",", ":"), ensure_ascii=True)).replace("$", "$$")
+    content = set_airflow_value(original, "AIRFLOW_CONN_SNOWFLAKE", value)
+    return set_airflow_value(content, "MARKET_APP_SNOWFLAKE_DATABASE", database)
 
 
 def mapping_entry(node: yaml.Node, name: str) -> yaml.Node | None:
@@ -156,7 +187,7 @@ def select_dbt_target(content: str, name: str) -> str:
         prefix += " "
     lines[line_number] = prefix + json.dumps(name) + line[value.end_mark.column:]
     indent = " " * key.start_mark.column
-    if line_number and (MARKER in lines[line_number - 1] or OLD_MARKER in lines[line_number - 1]):
+    if line_number and any(marker in lines[line_number - 1] for marker in (MARKER, *OLD_MARKERS)):
         lines[line_number - 1] = f"{indent}# {MARKER}\n"
     else:
         lines.insert(line_number, f"{indent}# {MARKER}\n")
@@ -185,7 +216,7 @@ def dbt_content(original: str, name: str, target: dict) -> str:
             end += 1
         indent = " " * key_node.start_mark.column
         replacement = f"{indent}# {MARKER}\n" + "".join(indent + line for line in dumped.splitlines(keepends=True))
-        if start and (MARKER in lines[start - 1] or OLD_MARKER in lines[start - 1]):
+        if start and any(marker in lines[start - 1] for marker in (MARKER, *OLD_MARKERS)):
             start -= 1
         lines[start:end] = [replacement]
     elif outputs:
@@ -246,8 +277,15 @@ def write_all(contents: list[tuple[Path, str]]) -> None:
 
 def main() -> None:
     args = arguments()
+    args.database = os.environ.get("MARKET_APP_SNOWFLAKE_DATABASE", "")
+    if args.database not in {"B3_MARKET", "B3_MARKET_STAGING"}:
+        raise ValueError("MARKET_APP_SNOWFLAKE_DATABASE must be set to B3_MARKET or B3_MARKET_STAGING")
+
     if not re.fullmatch(r"[A-Za-z0-9_-]+", args.connection):
         raise ValueError("Connection name must contain only letters, numbers, underscores or hyphens")
+    if args.connection.lower() == "b3_market_admin":
+        raise ValueError("The b3_market_admin connection name is reserved for the administrator")
+
     if not all(value.strip() for value in (args.oci_profile, args.vault_ocid, args.database, args.schema, args.warehouse, args.role)):
         raise ValueError("Profile, vault OCID and Snowflake settings must not be empty")
     key_path, airflow_path, dbt_path, snow_path = map(checked_path, (args.key_path, args.airflow_env, args.dbt_profile, args.snow_config))
@@ -272,15 +310,19 @@ def main() -> None:
         raise ValueError(f"Could not initialize OCI client ({type(exc).__name__})") from None
     raw = read_secret(client, args.vault_ocid, args.config_secret)
     key = read_secret(client, args.vault_ocid, args.key_secret)
-    print("Validating connection and encrypted key...", flush=True)
+    admin_raw = read_secret(client, args.vault_ocid, args.admin_config_secret)
+    print("Validating connections and encrypted key...", flush=True)
     connection, extra = validate_connection(raw, key)
+    admin = validate_admin_connection(admin_raw)
     extra["private_key_file"] = f"/opt/airflow/auth/{key_path.name}"
     connection["extra"] = extra
     target = {"type": "snowflake", "account": extra["account"], "user": connection["login"], "private_key_path": str(key_path), "private_key_passphrase": connection["password"], "database": args.database, "schema": args.schema, "warehouse": args.warehouse, "role": args.role, "threads": 1}
     if any(token in value for value in target.values() if isinstance(value, str) for token in ("{{", "{%", "{#")):
         raise ValueError("dbt connection values cannot contain Jinja template delimiters")
     snow = {"account": extra["account"], "user": connection["login"], "authenticator": "SNOWFLAKE_JWT", "private_key_file": str(key_path), "private_key_passphrase": connection["password"], "database": args.database, "schema": args.schema, "warehouse": args.warehouse, "role": args.role}
-    contents = [(key_path, key), (airflow_path, airflow_content(read_file(airflow_path), connection)), (dbt_path, dbt_content(read_file(dbt_path), args.connection, target)), (managed_snow_path, snow_content(read_file(managed_snow_path), args.connection, snow, shared))]
+    snow_config = snow_content(read_file(managed_snow_path), args.connection, snow, shared)
+    snow_config = snow_content(snow_config, "b3_market_admin", admin, shared)
+    contents = [(key_path, key), (airflow_path, airflow_content(read_file(airflow_path), connection, args.database)), (dbt_path, dbt_content(read_file(dbt_path), args.connection, target)), (managed_snow_path, snow_config)]
     print("Validation complete; preparing configuration updates.", flush=True)
     write_all(contents)
     print(f"Generated encrypted key (PEM cannot contain a managed comment): {key_path}")

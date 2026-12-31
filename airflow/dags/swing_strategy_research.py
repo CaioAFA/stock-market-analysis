@@ -9,7 +9,7 @@ import pendulum
 from airflow.sdk import dag, get_current_context, task
 
 from include.alerts import notify_dag_failure
-from include.config import DEFAULT_TIME_ZONE
+from include.config import DEFAULT_TIME_ZONE, SNOWFLAKE_DATABASE
 
 
 @task
@@ -46,7 +46,7 @@ def build_reports() -> None:
             cursor.execute(
                 "SELECT ticker, trade_date, open_price, high_price, low_price, close_price, "
                 "ema_9_close, ema_21_close, wma_50_close, wma_200_close "
-                "FROM B3_MARKET.GOLD.FCT_PRICE_TECHNICAL_INDICATOR "
+                f"FROM {SNOWFLAKE_DATABASE}.GOLD.FCT_PRICE_TECHNICAL_INDICATOR "
                 "WHERE trade_date > DATEADD(year, -3, %s::date) AND trade_date <= %s::date "
                 "ORDER BY ticker, trade_date",
                 (end.isoformat(), end.isoformat()),

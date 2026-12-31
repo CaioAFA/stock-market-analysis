@@ -11,8 +11,10 @@ from typing import Any, Callable
 import pandas as pd
 
 
+from include.config import SNOWFLAKE_DATABASE
+
 LOGGER = logging.getLogger(__name__)
-GOLD_INDICATOR_RELATION = "B3_MARKET.GOLD.FCT_PRICE_TECHNICAL_INDICATOR"
+GOLD_INDICATOR_RELATION = f"{SNOWFLAKE_DATABASE}.GOLD.FCT_PRICE_TECHNICAL_INDICATOR"
 REQUIRED_COLUMNS = (
     "ticker",
     "trade_date",

@@ -1,0 +1,14 @@
+# Snowflake SQL template instructions
+
+Every `.sql` file in this directory must begin with `{{SNOWFLAKE_SQL_RUNNER}}`
+on its own first line. Follow it immediately with SQL comments explaining that
+`scripts/snowflake_sql.sh` removes the guard and that a direct execution client
+may continue after an error. Do not put this guard on later lines.
+
+Use `{{MARKET_APP_SNOWFLAKE_DATABASE}}` for database identifiers. Run templates
+through `scripts/snowflake_sql.sh`, which renders both placeholders. When adding
+a file, account for its alphabetical position in full-directory runs and keep
+the tests in `airflow/tests/test_snowflake_database.py` up to date.
+
+The guard deters accidental direct execution; it is not an access control and
+cannot ensure later statements are stopped if a client continues after errors.

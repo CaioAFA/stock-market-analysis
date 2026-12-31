@@ -3,7 +3,7 @@ version: 2
 sources:
   - name: bronze
     description: Lossless COTAHIST records retained from immutable S3 archives.
-    database: B3_MARKET
+    database: "{{ target.database }}"
     schema: BRONZE
     tables:
       - name: cotahist_line

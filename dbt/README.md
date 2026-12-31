@@ -7,10 +7,9 @@ models. The bronze source remains lossless; silver models apply documented
 fixed-width parsing semantics without deduplicating overlapping source files.
 
 To get started:
-1. Set up the `b3_market` profile in `~/.dbt/profiles.yml`. Its target should
-   build to `B3_MARKET.SILVER`, with a role that can select from
-   `B3_MARKET.BRONZE` and create tables in `B3_MARKET.SILVER` and
-   `B3_MARKET.GOLD`.
+1. Set up the `b3_market` profile in `~/.dbt/profiles.yml`. Set the target database to `B3_MARKET` for production or
+   `B3_MARKET_STAGING` for staging. Its role must be able to select from
+   that database’s `BRONZE` schema and create tables in `SILVER` and `GOLD`.
 2. Run `dbt build`. This loads the canonical peer-group seed in BRONZE, then
    materializes the SILVER peer-group mapping, parsed facts, dimensions, and
    Gold technical indicators.
@@ -32,7 +31,7 @@ the canonical tickers only; SILVER derives each fractional `F` ticker with the
 same peer group. Instruments outside the curated 20-equity universe and
 `BOVA11` (including their fractional forms) have a null `peer_group`.
 
-The `B3_MARKET.BRONZE.COTAHIST_LINE` source must exist before building models.
+The target database’s `BRONZE.COTAHIST_LINE` source must exist before building models.
 
 ## Technical indicators
 
